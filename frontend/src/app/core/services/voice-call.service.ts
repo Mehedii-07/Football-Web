@@ -15,7 +15,9 @@ export class VoiceCallService implements OnDestroy {
   readonly connected = signal(false);
   readonly connecting = signal(false);
   readonly micMuted = signal(false);
+  readonly listenOnly = signal(false);
   readonly deafened = signal(false);
+  readonly audioBlocked = signal(false);
   readonly speakerVolume = signal(1.0);
   readonly selfSpeaking = signal(false);
   readonly peers = signal<VoicePeer[]>([]);
@@ -26,6 +28,7 @@ export class VoiceCallService implements OnDestroy {
   private ws?: WebSocket;
   private localStream?: MediaStream;
   private pcs = new Map<string, RTCPeerConnection>();
+  private pendingCandidates = new Map<string, RTCIceCandidateInit[]>();
   private audioEls = new Map<string, HTMLAudioElement>();
   private audioCtx?: AudioContext;
   private analyserTimer?: any;
@@ -35,7 +38,7 @@ export class VoiceCallService implements OnDestroy {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
       { urls: 'stun:global.stun.twilio.com:3478' },
     ],
     iceCandidatePoolSize: 6,
@@ -62,35 +65,40 @@ export class VoiceCallService implements OnDestroy {
   async join(roomId: string, displayName: string, roleLabel: string): Promise<void> {
     if (this.connected() || this.connecting()) return;
     this.error.set('');
+    this.listenOnly.set(false);
+    this.audioBlocked.set(false);
     this.connecting.set(true);
     this.roomId = roomId;
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      this.connecting.set(false);
-      this.error.set('Live Audio requires microphone permissions over HTTPS or localhost.');
-      return;
-    }
-
     await this.loadIceServers();
 
-    try {
-      this.localStream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-          sampleRate: 48000,
-          channelCount: 1,
-        },
-        video: false,
-      });
-    } catch (err: any) {
-      this.connecting.set(false);
-      this.error.set(err?.message || 'Microphone access denied. Allow mic permission in browser to join live audio.');
-      return;
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        this.localStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+      } catch (err: any) {
+        // Fallback to Listen-Only if mic permission is denied or unavailable
+        this.listenOnly.set(true);
+        this.micMuted.set(true);
+        this.error.set(
+          `Joined in Listen-Only mode (${err?.name || 'Mic unavailable'}). Allow microphone access to speak.`
+        );
+      }
+    } else {
+      this.listenOnly.set(true);
+      this.micMuted.set(true);
+      this.error.set('Joined in Listen-Only mode (microphone requires HTTPS or localhost).');
     }
 
-    this.startMicLevelMonitor();
+    if (this.localStream) {
+      this.startMicLevelMonitor();
+    }
 
     const q = new URLSearchParams({
       peer_id: this.peerId,
@@ -102,6 +110,9 @@ export class VoiceCallService implements OnDestroy {
     this.ws.onopen = () => {
       this.connecting.set(false);
       this.connected.set(true);
+      if (this.listenOnly()) {
+        this.sendSignal({ type: 'MUTE_STATE', muted: true });
+      }
       this.pingTimer = setInterval(() => {
         if (this.ws?.readyState === WebSocket.OPEN) {
           this.ws.send(JSON.stringify({ type: 'PING' }));
@@ -110,11 +121,14 @@ export class VoiceCallService implements OnDestroy {
     };
 
     this.ws.onclose = () => {
+      if (this.connecting()) {
+        this.error.set('Could not connect to Live Audio server. Make sure backend uvicorn is running/updated.');
+      }
       this.cleanupConnections();
     };
 
     this.ws.onerror = () => {
-      this.error.set('Voice signaling connection interrupted.');
+      this.error.set('Voice signaling WebSocket error. Check backend connection.');
       this.cleanupConnections();
     };
 
@@ -122,8 +136,8 @@ export class VoiceCallService implements OnDestroy {
       try {
         const msg = JSON.parse(evt.data);
         await this.handleSignaling(msg);
-      } catch {
-        // ignore malformed packets
+      } catch (err: any) {
+        this.error.set(`Voice handshake error: ${err?.message || 'Signaling failure'}`);
       }
     };
   }
@@ -134,12 +148,11 @@ export class VoiceCallService implements OnDestroy {
   }
 
   toggleMute(): void {
+    if (this.listenOnly() || !this.localStream) return;
     const next = !this.micMuted();
     this.micMuted.set(next);
-    if (this.localStream) {
-      for (const track of this.localStream.getAudioTracks()) {
-        track.enabled = !next;
-      }
+    for (const track of this.localStream.getAudioTracks()) {
+      track.enabled = !next;
     }
     if (next) this.selfSpeaking.set(false);
     this.sendSignal({ type: 'MUTE_STATE', muted: next });
@@ -164,29 +177,27 @@ export class VoiceCallService implements OnDestroy {
     }
   }
 
-  private enhanceOpusSdp(sdp?: string): string | undefined {
-    if (!sdp) return sdp;
-    return sdp.replace(
-      /a=fmtp:111 (.+)/g,
-      'a=fmtp:111 $1;useinbandfec=1;usedtx=0;stereo=0;maxaveragebitrate=40000;minptime=10'
-    );
+  unlockAudio(): void {
+    this.audioBlocked.set(false);
+    for (const audio of this.audioEls.values()) {
+      audio.muted = this.deafened();
+      audio.volume = this.speakerVolume();
+      audio.play().catch(() => this.audioBlocked.set(true));
+    }
   }
 
   private async handleSignaling(msg: any): Promise<void> {
     if (msg.type === 'VOICE_PEERS') {
+      // Newcomer ALWAYS initiates offers to all existing peers in the room
       const list: VoicePeer[] = msg.peers || [];
       this.peers.set(list);
       for (const peer of list) {
-        if (this.peerId > peer.peer_id) {
-          await this.createOfferFor(peer.peer_id);
-        }
+        await this.createOfferFor(peer.peer_id);
       }
     } else if (msg.type === 'VOICE_PEER_JOINED' && msg.peer) {
+      // Existing peers add the newcomer and wait for newcomer's OFFER
       const p: VoicePeer = msg.peer;
       this.peers.update((arr) => (arr.some((x) => x.peer_id === p.peer_id) ? arr : [...arr, p]));
-      if (this.peerId > p.peer_id) {
-        await this.createOfferFor(p.peer_id);
-      }
     } else if (msg.type === 'VOICE_PEER_LEFT') {
       const pid = msg.peer_id;
       this.peers.update((arr) => arr.filter((x) => x.peer_id !== pid));
@@ -201,21 +212,39 @@ export class VoiceCallService implements OnDestroy {
       );
     } else if (msg.type === 'OFFER' && msg.from) {
       const pc = this.ensurePeerConnection(msg.from);
+      if (pc.signalingState !== 'stable') {
+        await pc.setLocalDescription({ type: 'rollback' }).catch(() => {});
+      }
       await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      await this.flushPendingCandidates(msg.from, pc);
       const answer = await pc.createAnswer();
-      answer.sdp = this.enhanceOpusSdp(answer.sdp);
       await pc.setLocalDescription(answer);
-      this.sendSignal({ type: 'ANSWER', to: msg.from, sdp: answer });
+      this.sendSignal({ type: 'ANSWER', to: msg.from, sdp: pc.localDescription });
     } else if (msg.type === 'ANSWER' && msg.from) {
       const pc = this.pcs.get(msg.from);
-      if (pc && pc.signalingState !== 'stable') {
+      if (pc && pc.signalingState === 'have-local-offer') {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+        await this.flushPendingCandidates(msg.from, pc);
       }
     } else if (msg.type === 'ICE_CANDIDATE' && msg.from && msg.candidate) {
       const pc = this.pcs.get(msg.from);
-      if (pc) {
+      if (pc && pc.remoteDescription) {
         await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+      } else {
+        // Queue early ICE candidates until remoteDescription is set!
+        const q = this.pendingCandidates.get(msg.from) || [];
+        q.push(msg.candidate);
+        this.pendingCandidates.set(msg.from, q);
       }
+    }
+  }
+
+  private async flushPendingCandidates(remotePeerId: string, pc: RTCPeerConnection): Promise<void> {
+    const q = this.pendingCandidates.get(remotePeerId);
+    if (!q || q.length === 0) return;
+    this.pendingCandidates.delete(remotePeerId);
+    for (const cand of q) {
+      await pc.addIceCandidate(new RTCIceCandidate(cand)).catch(() => {});
     }
   }
 
@@ -230,6 +259,9 @@ export class VoiceCallService implements OnDestroy {
       for (const track of this.localStream.getTracks()) {
         pc.addTrack(track, this.localStream);
       }
+    } else {
+      // Listen-only participant still needs a recvonly transceiver to receive remote audio
+      pc.addTransceiver('audio', { direction: 'recvonly' });
     }
 
     pc.onicecandidate = (e) => {
@@ -253,6 +285,7 @@ export class VoiceCallService implements OnDestroy {
     };
 
     pc.ontrack = (e) => {
+      const remoteStream = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
       let audio = this.audioEls.get(remotePeerId);
       if (!audio) {
         audio = document.createElement('audio');
@@ -263,8 +296,10 @@ export class VoiceCallService implements OnDestroy {
         document.body.appendChild(audio);
         this.audioEls.set(remotePeerId, audio);
       }
-      audio.srcObject = e.streams[0];
-      audio.play().catch(() => {});
+      audio.srcObject = remoteStream;
+      audio.play().catch(() => {
+        this.audioBlocked.set(true);
+      });
     };
 
     return pc;
@@ -273,12 +308,12 @@ export class VoiceCallService implements OnDestroy {
   private async createOfferFor(remotePeerId: string, iceRestart = false): Promise<void> {
     const pc = this.ensurePeerConnection(remotePeerId);
     const offer = await pc.createOffer({ iceRestart });
-    offer.sdp = this.enhanceOpusSdp(offer.sdp);
     await pc.setLocalDescription(offer);
-    this.sendSignal({ type: 'OFFER', to: remotePeerId, sdp: offer });
+    this.sendSignal({ type: 'OFFER', to: remotePeerId, sdp: pc.localDescription });
   }
 
   private closePeer(remotePeerId: string): void {
+    this.pendingCandidates.delete(remotePeerId);
     const pc = this.pcs.get(remotePeerId);
     if (pc) {
       pc.close();
@@ -317,7 +352,7 @@ export class VoiceCallService implements OnDestroy {
         }
         analyser.getByteFrequencyData(buf);
         const avg = buf.reduce((s, v) => s + v, 0) / buf.length;
-        const speakingNow = avg > 16;
+        const speakingNow = avg > 14;
         if (speakingNow !== lastSpeaking) {
           lastSpeaking = speakingNow;
           this.selfSpeaking.set(speakingNow);
@@ -340,7 +375,10 @@ export class VoiceCallService implements OnDestroy {
     this.connecting.set(false);
     this.selfSpeaking.set(false);
     this.micMuted.set(false);
+    this.listenOnly.set(false);
+    this.audioBlocked.set(false);
     this.peers.set([]);
+    this.pendingCandidates.clear();
     if (this.pingTimer) clearInterval(this.pingTimer);
     if (this.analyserTimer) clearInterval(this.analyserTimer);
     this.audioCtx?.close().catch(() => {});

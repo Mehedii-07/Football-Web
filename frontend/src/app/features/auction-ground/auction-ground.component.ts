@@ -147,9 +147,13 @@ import { PlayerCardComponent } from '../../shared/components/player-card/player-
                 </span>
                 @for (vp of voice.peers(); track vp.peer_id) {
                   <span
-                    class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all"
+                    class="px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-all flex items-center gap-1"
                     [ngClass]="vp.speaking ? 'bg-amber-400 text-slate-950 border-amber-200 ring-2 ring-amber-300/50' : 'bg-slate-900 text-slate-200 border-slate-700'"
                   >
+                    <span
+                      class="w-2 h-2 rounded-full"
+                      [ngClass]="vp.connectionState === 'connected' || vp.connectionState === 'completed' ? 'bg-emerald-400' : vp.connectionState === 'failed' ? 'bg-rose-400' : 'bg-amber-400'"
+                    ></span>
                     {{ vp.name }} ({{ vp.role }}) {{ vp.muted ? '🔇' : vp.speaking ? '🔊' : '' }}
                   </span>
                 }
@@ -168,14 +172,28 @@ import { PlayerCardComponent } from '../../shared/components/player-card/player-
                 {{ voice.connecting() ? 'Connecting Mic...' : 'Join Live Audio Call' }}
               </button>
             } @else {
-              <button
-                (click)="voice.toggleMute()"
-                class="px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5"
-                [ngClass]="voice.micMuted() ? 'bg-rose-500/20 border-rose-400 text-rose-300' : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'"
-              >
-                <lucide-icon [img]="voice.micMuted() ? MicOffIcon : MicIcon" class="w-3.5 h-3.5"></lucide-icon>
-                {{ voice.micMuted() ? 'Unmute Mic' : 'Mic Live' }}
-              </button>
+              @if (voice.audioBlocked()) {
+                <button
+                  (click)="voice.unlockAudio()"
+                  class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs uppercase animate-pulse"
+                >
+                  Tap to Enable Audio
+                </button>
+              }
+              @if (!voice.listenOnly()) {
+                <button
+                  (click)="voice.toggleMute()"
+                  class="px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5"
+                  [ngClass]="voice.micMuted() ? 'bg-rose-500/20 border-rose-400 text-rose-300' : 'bg-emerald-500/20 border-emerald-400 text-emerald-300'"
+                >
+                  <lucide-icon [img]="voice.micMuted() ? MicOffIcon : MicIcon" class="w-3.5 h-3.5"></lucide-icon>
+                  {{ voice.micMuted() ? 'Unmute Mic' : 'Mic Live' }}
+                </button>
+              } @else {
+                <span class="px-3 py-2 rounded-xl bg-slate-900 border border-amber-500/40 text-amber-300 text-xs font-bold">
+                  Listen-Only
+                </span>
+              }
               <button
                 (click)="voice.toggleDeafen()"
                 class="px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5"
