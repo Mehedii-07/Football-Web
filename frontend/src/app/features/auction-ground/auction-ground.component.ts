@@ -695,6 +695,39 @@ import { PlayerCardComponent } from '../../shared/components/player-card/player-
             </div>
           </div>
         }
+      } @else {
+        <!-- Clean Empty State When No Tournament or Auction Session Exists Yet -->
+        <div class="rounded-3xl arena-card-surface p-10 text-center space-y-4">
+          <div class="font-display text-3xl font-bold uppercase text-white">
+            {{ ctx.activeTournamentId() ? 'No Live Auction Session Yet' : 'No Tournament Created Yet' }}
+          </div>
+          <p class="text-sm text-slate-400 max-w-lg mx-auto">
+            @if (ctx.activeTournamentId()) {
+              Create an auction session once you have added your teams and players to begin live bidding.
+            } @else {
+              Create a tournament first from Tournaments, then add your teams and player cards.
+            }
+          </p>
+          @if (auth.isAdmin()) {
+            <div class="flex flex-wrap justify-center gap-3 pt-2">
+              @if (ctx.activeTournamentId()) {
+                <button
+                  (click)="createQuickAuction()"
+                  class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase"
+                >
+                  + Create Live Auction Now
+                </button>
+              } @else {
+                <a
+                  routerLink="/tournaments"
+                  class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase"
+                >
+                  Create Tournament
+                </a>
+              }
+            </div>
+          }
+        </div>
       }
     </div>
   `,
@@ -739,6 +772,7 @@ export class AuctionGroundComponent implements OnInit, OnDestroy {
   private tickInterval?: any;
   private pingInterval?: any;
   private reconnectTimer?: any;
+  private toneCtx?: AudioContext;
   private currentAuctionId = '';
   private destroyed = false;
   private isLotSettling = false;
@@ -791,6 +825,7 @@ export class AuctionGroundComponent implements OnInit, OnDestroy {
     this.destroyed = true;
     this.voice.leave();
     this.ws?.close();
+    this.toneCtx?.close().catch(() => {});
     if (this.tickInterval) clearInterval(this.tickInterval);
     if (this.pingInterval) clearInterval(this.pingInterval);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -897,18 +932,37 @@ export class AuctionGroundComponent implements OnInit, OnDestroy {
   private playTone(freq: number, duration: number): void {
     if (this.muted()) return;
     try {
-      const ctx = new AudioContext();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
+      if (!this.toneCtx || this.toneCtx.state === 'closed') {
+        this.toneCtx = new AudioContext();
+      }
+      if (this.toneCtx.state === 'suspended') {
+        this.toneCtx.resume().catch(() => {});
+      }
+      const osc = this.toneCtx.createOscillator();
+      const gain = this.toneCtx.createGain();
       osc.frequency.value = freq;
       gain.gain.value = 0.06;
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.toneCtx.destination);
       osc.start();
-      osc.stop(ctx.currentTime + duration);
+      osc.stop(this.toneCtx.currentTime + duration);
     } catch {
       // ignore
     }
+  }
+
+  createQuickAuction(): void {
+    const tId = this.ctx.activeTournamentId();
+    if (!tId) return;
+    this.api.post('/auctions', {
+      tournament_id: tId,
+      title: `${this.ctx.activeTournament()?.name || 'Tournament'} Live Auction`,
+      min_bid_increment: 50000,
+      countdown_seconds: 30,
+    }).subscribe((snap: any) => {
+      this.applySnapshot(snap);
+      this.connectWs(snap.id);
+    });
   }
 
   formatShortMoney(val: number): string {

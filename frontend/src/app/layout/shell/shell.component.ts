@@ -150,6 +150,8 @@ interface NavItem {
               >
                 @for (t of ctx.tournaments(); track t.id) {
                   <option [value]="t.id" class="bg-slate-900 text-white">{{ t.name }} ({{ t.status }})</option>
+                } @empty {
+                  <option value="" class="bg-slate-900 text-slate-400">No Tournament Created Yet</option>
                 }
               </select>
             </div>

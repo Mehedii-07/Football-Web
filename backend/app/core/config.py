@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     CORS_ORIGIN_REGEX: str = r"https://.*\.vercel\.app"
     STORAGE_DIR: Path = BASE_DIR / "storage"
     MAX_UPLOAD_SIZE_BYTES: int = 5 * 1024 * 1024
-    AUTO_SEED_DEMO: bool = True
+    AUTO_SEED_DEMO: bool = False
     ADMIN_USERNAME: str = "1234"
     ADMIN_EMAIL: str = "1234@footballarena.io"
     ADMIN_PASSWORD: str = "1234"

@@ -3,7 +3,7 @@ import math
 from typing import Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.database import get_db
 from app.core.deps import ROLE_SUPER_ADMIN, ROLE_TEAM_MANAGER, ROLE_TOURNAMENT_ADMIN, assert_tournament_access, get_current_user, require_roles
 from app.core.rate_limit import bid_rate_limiter
@@ -33,6 +33,10 @@ router = APIRouter(tags=["Live Auction"])
 def build_auction_snapshot(db: Session, auction: Auction) -> dict:
     lots = (
         db.query(AuctionPlayer)
+        .options(
+            joinedload(AuctionPlayer.player).selectinload(Player.cards),
+            joinedload(AuctionPlayer.highest_team),
+        )
         .filter(AuctionPlayer.auction_id == auction.id)
         .order_by(AuctionPlayer.lot_order.asc())
         .all()
@@ -91,6 +95,7 @@ def build_auction_snapshot(db: Session, auction: Auction) -> dict:
     if current_lot:
         bids = (
             db.query(AuctionBid)
+            .options(joinedload(AuctionBid.team), joinedload(AuctionBid.bidder))
             .filter(AuctionBid.auction_player_id == current_lot.id)
             .order_by(AuctionBid.amount.desc(), AuctionBid.created_at.desc())
             .limit(20)
@@ -115,22 +120,57 @@ def build_auction_snapshot(db: Session, auction: Auction) -> dict:
             for b in bids
         ]
 
-    tts = db.query(TournamentTeam).filter(TournamentTeam.tournament_id == auction.tournament_id).all()
+    # Batch-load all team enrollments and squad spending in 2 queries instead of 3 * N_teams
+    tts = (
+        db.query(TournamentTeam)
+        .options(joinedload(TournamentTeam.team))
+        .filter(TournamentTeam.tournament_id == auction.tournament_id)
+        .all()
+    )
+    all_squad_rows = (
+        db.query(TeamSquad.team_id, TeamSquad.purchase_price, Player.category)
+        .join(Player, TeamSquad.player_id == Player.id)
+        .filter(TeamSquad.tournament_id == auction.tournament_id)
+        .all()
+    )
+    squad_by_team: dict[uuid.UUID, list[tuple[float, str]]] = {}
+    for tm_id, price, cat in all_squad_rows:
+        squad_by_team.setdefault(tm_id, []).append((float(price), cat))
+
+    queued_prices = [float(l.base_price) for l in lots if l.status in {"QUEUED", "ACTIVE", "PAUSED", "SKIPPED"}]
+    min_base = min(queued_prices) if queued_prices else 0.0
+
     teams_state = []
     highest_team_id_str = str(current_lot.highest_team_id) if current_lot and current_lot.highest_team_id else None
     active_category = current_lot.player.category if (current_lot and current_lot.player) else None
     cap_enabled, cat_a_pct, cat_bcd_pct = get_category_budget_rules(db, auction.tournament_id)
 
     for tt in tts:
-        sq_count = (
-            db.query(TeamSquad)
-            .filter(TeamSquad.tournament_id == auction.tournament_id, TeamSquad.team_id == tt.team_id)
-            .count()
-        )
+        team_items = squad_by_team.get(tt.team_id, [])
+        sq_count = len(team_items)
+        remaining_slots = max(0, tt.squad_limit - sq_count)
+        full_points = float(tt.initial_budget)
+        cat_a_cap = round(full_points * (cat_a_pct / 100.0), 2)
+        cat_bcd_cap = round(full_points - cat_a_cap, 2)
+        cat_a_spent = round(sum(pr for pr, c in team_items if c == "CATEGORY_A"), 2)
+        cat_bcd_spent = round(sum(pr for pr, c in team_items if c in {"CATEGORY_B", "CATEGORY_C", "CATEGORY_D"}), 2)
+        cat_a_remaining = max(0.0, round(cat_a_cap - cat_a_spent, 2))
+        cat_bcd_remaining = max(0.0, round(cat_bcd_cap - cat_bcd_spent, 2))
+
+        if remaining_slots == 0:
+            effective_max = 0.0
+        else:
+            reserve_needed = max(0, remaining_slots - 1) * min_base
+            slot_max = max(0.0, float(tt.remaining_budget) - reserve_needed)
+            effective_max = slot_max
+            if cap_enabled and active_category == "CATEGORY_A":
+                effective_max = min(slot_max, cat_a_remaining)
+            elif cap_enabled and active_category in {"CATEGORY_B", "CATEGORY_C", "CATEGORY_D"}:
+                effective_max = min(slot_max, cat_bcd_remaining)
+
         t_id_str = str(tt.team_id)
         is_top_bidder = (highest_team_id_str == t_id_str)
         is_tied_top = t_id_str in tied_team_ids and len(tied_team_ids) >= 2
-        limits = compute_team_max_bid(db, auction, tt, sq_count, active_category=active_category)
         teams_state.append({
             "team_id": t_id_str,
             "name": tt.team.name if tt.team else "Team",
@@ -138,20 +178,20 @@ def build_auction_snapshot(db: Session, auction: Auction) -> dict:
             "color": tt.team.primary_color if tt.team else "#10b981",
             "manager_id": str(tt.team.manager_id) if tt.team and tt.team.manager_id else None,
             "captain_name": tt.team.captain_name if tt.team else None,
-            "initial_budget": float(tt.initial_budget),
+            "initial_budget": full_points,
             "remaining_budget": float(tt.remaining_budget),
             "total_spent": float(tt.total_spent),
             "squad_count": sq_count,
             "squad_limit": tt.squad_limit,
-            "remaining_slots": limits["remaining_slots"],
-            "min_reserve_per_slot": limits["min_reserve_per_slot"],
-            "max_bid_allowed": limits["max_bid_allowed"],
-            "cat_a_cap": limits["cat_a_cap"],
-            "cat_a_spent": limits["cat_a_spent"],
-            "cat_a_remaining": limits["cat_a_remaining"],
-            "cat_bcd_cap": limits["cat_bcd_cap"],
-            "cat_bcd_spent": limits["cat_bcd_spent"],
-            "cat_bcd_remaining": limits["cat_bcd_remaining"],
+            "remaining_slots": remaining_slots,
+            "min_reserve_per_slot": min_base,
+            "max_bid_allowed": round(effective_max, 2),
+            "cat_a_cap": cat_a_cap,
+            "cat_a_spent": cat_a_spent,
+            "cat_a_remaining": cat_a_remaining,
+            "cat_bcd_cap": cat_bcd_cap,
+            "cat_bcd_spent": cat_bcd_spent,
+            "cat_bcd_remaining": cat_bcd_remaining,
             "is_highest_bidder": is_top_bidder,
             "is_tied_top": is_tied_top,
             "current_bid_amount": float(current_lot.current_bid) if ((is_top_bidder or is_tied_top) and current_lot and current_lot.current_bid is not None) else 0.0,

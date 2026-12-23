@@ -21,7 +21,7 @@ Chart.register(...registerables);
             Command <span class="text-emerald-400">Dashboard</span>
           </h1>
           <p class="text-sm text-slate-400">
-            Live database telemetry for {{ ctx.activeTournament()?.name || 'all tournaments' }}
+            Live database telemetry for {{ ctx.activeTournament() ? ctx.activeTournament()!.name : 'your tournaments' }}
           </p>
         </div>
         <div class="flex flex-wrap gap-2">

@@ -19,7 +19,7 @@ services:
       - key: CORS_ORIGIN_REGEX
         value: https://.*\.vercel\.app
       - key: AUTO_SEED_DEMO
-        value: "true"
+        value: "false"
       - key: ADMIN_USERNAME
         value: "1234"
       - key: ADMIN_EMAIL

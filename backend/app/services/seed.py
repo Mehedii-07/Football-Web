@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 from app.core.config import settings
-from app.core.security import hash_password
+from app.core.security import hash_password, verify_password
 from app.models.auth_audit import Notification, Permission, Role, User, ActivityLog
 from app.models.tournament import Group, Team, TeamSquad, Tournament, TournamentTeam
 from app.models.player import Player, PlayerStatistic
@@ -50,6 +50,10 @@ ROLE_PERM_MAP = {
 
 
 def ensure_roles_and_permissions(db: Session) -> dict[str, Role]:
+    existing_roles = {r.name: r for r in db.query(Role).all()}
+    if len(existing_roles) == len(ROLE_DEFS):
+        return existing_roles
+
     perms: dict[str, Permission] = {}
     for code in PERMISSION_CODES:
         p = db.query(Permission).filter(Permission.code == code).first()
@@ -93,14 +97,20 @@ def ensure_primary_admin(db: Session) -> User:
             is_active=True,
         )
         db.add(admin_user)
-    else:
+        db.commit()
+        db.refresh(admin_user)
+    elif (
+        admin_user.role_id != roles["SUPER_ADMIN"].id
+        or not admin_user.is_active
+        or not verify_password(settings.ADMIN_PASSWORD, admin_user.hashed_password)
+    ):
         admin_user.username = settings.ADMIN_USERNAME
         admin_user.email = settings.ADMIN_EMAIL
         admin_user.role_id = roles["SUPER_ADMIN"].id
         admin_user.hashed_password = hash_password(settings.ADMIN_PASSWORD)
         admin_user.is_active = True
-    db.commit()
-    db.refresh(admin_user)
+        db.commit()
+        db.refresh(admin_user)
     return admin_user
 
 

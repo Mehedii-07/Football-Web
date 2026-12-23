@@ -71,6 +71,13 @@ import { PlayerCardComponent } from '../../shared/components/player-card/player-
               }
             </div>
           </div>
+        } @empty {
+          <div class="col-span-full rounded-2xl arena-card-surface py-14 px-6 text-center space-y-2">
+            <div class="font-display text-2xl font-bold uppercase text-white">No Player Cards Created Yet</div>
+            <p class="text-sm text-slate-400">
+              Cards will appear automatically as soon as the Admin creates a tournament and adds players.
+            </p>
+          </div>
         }
       </div>
     </div>

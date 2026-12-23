@@ -50,13 +50,21 @@ export class TournamentContextService {
 
   readonly unreadCount = computed(() => this.notifications().filter((n) => !n.is_read).length);
 
-  loadTournaments(): void {
+  loadTournaments(preferredId?: string): void {
     this.api.get<TournamentSummary[]>('/tournaments').subscribe({
       next: (list) => {
         this.tournaments.set(list);
+        if (preferredId && list.some((t) => t.id === preferredId)) {
+          this.setActiveTournament(preferredId);
+          return;
+        }
         const current = this.activeTournamentId();
         if ((!current || !list.some((t) => t.id === current)) && list.length > 0) {
           this.setActiveTournament(list[0].id);
+        } else if (list.length === 0) {
+          this.activeTournamentId.set('');
+          localStorage.removeItem('fa_active_tournament');
+          this.notifications.set([]);
         } else if (list.length > 0) {
           this.loadNotifications(this.activeTournamentId());
         }

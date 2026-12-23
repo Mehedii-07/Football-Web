@@ -1,7 +1,7 @@
 from typing import Optional
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN, assert_tournament_access, require_roles, write_activity_log
 from app.models.auth_audit import Notification, User
@@ -230,10 +230,19 @@ def delete_match(
 
 @router.get("/standings/{tournament_id}")
 def get_standings(tournament_id: uuid.UUID, group_id: Optional[uuid.UUID] = None, db: Session = Depends(get_db)):
-    rows = recalculate_standings(db, tournament_id)
-    db.commit()
+    q = (
+        db.query(Standing)
+        .options(joinedload(Standing.team), joinedload(Standing.group))
+        .filter(Standing.tournament_id == tournament_id)
+    )
     if group_id:
-        rows = [r for r in rows if r.group_id == group_id]
+        q = q.filter(Standing.group_id == group_id)
+    rows = q.order_by(Standing.position.asc()).all()
+    if not rows:
+        rows = recalculate_standings(db, tournament_id)
+        db.commit()
+        if group_id:
+            rows = [r for r in rows if r.group_id == group_id]
     return [
         {
             "id": str(r.id),
@@ -262,9 +271,12 @@ def get_standings(tournament_id: uuid.UUID, group_id: Optional[uuid.UUID] = None
 
 @router.get("/statistics/{tournament_id}")
 def get_tournament_statistics(tournament_id: uuid.UUID, db: Session = Depends(get_db)):
-    recalculate_player_statistics(db, tournament_id)
-    db.commit()
-    stats = db.query(PlayerStatistic).filter(PlayerStatistic.tournament_id == tournament_id).all()
+    stats = (
+        db.query(PlayerStatistic)
+        .options(joinedload(PlayerStatistic.player).joinedload(Player.current_team))
+        .filter(PlayerStatistic.tournament_id == tournament_id)
+        .all()
+    )
 
     def _row(s: PlayerStatistic) -> dict:
         p = s.player

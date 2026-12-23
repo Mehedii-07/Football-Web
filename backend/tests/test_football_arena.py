@@ -7,6 +7,7 @@ _test_db = Path(__file__).resolve().parent.parent / "test_football_arena.db"
 if _test_db.exists():
     _test_db.unlink()
 os.environ["DATABASE_URL"] = f"sqlite:///{_test_db.as_posix()}"
+os.environ["AUTO_SEED_DEMO"] = "true"
 
 from app.main import app
 
@@ -537,4 +538,11 @@ def test_configurable_category_a_one_third_budget_split(client: TestClient):
         json={"category_a_share_percent": 33.3333, "enable_category_budget_cap": True},
     )
     client.post(f"/api/v1/auctions/{a_id}/unsold", headers={"Authorization": f"Bearer {admin_token}"})
+
+
+def test_clean_startup_without_default_tournament_or_cards():
+    from app.core.config import Settings
+    assert Settings.model_fields["AUTO_SEED_DEMO"].default is False
+    assert Settings.model_fields["ADMIN_USERNAME"].default == "1234"
+    assert Settings.model_fields["ADMIN_PASSWORD"].default == "1234"
 

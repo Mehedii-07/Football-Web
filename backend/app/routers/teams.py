@@ -3,7 +3,8 @@ import secrets
 from typing import Optional
 import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import (
@@ -64,9 +65,46 @@ def _serialize_team(db: Session, tm: Team, tournament_id: Optional[uuid.UUID] = 
 @router.get("")
 def list_teams(tournament_id: Optional[uuid.UUID] = None, db: Session = Depends(get_db)):
     if tournament_id:
-        tts = db.query(TournamentTeam).filter(TournamentTeam.tournament_id == tournament_id).all()
-        return [_serialize_team(db, tt.team, tournament_id) for tt in tts if tt.team]
-    teams = db.query(Team).order_by(Team.name.asc()).all()
+        tts = (
+            db.query(TournamentTeam)
+            .options(joinedload(TournamentTeam.team).joinedload(Team.manager), joinedload(TournamentTeam.group))
+            .filter(TournamentTeam.tournament_id == tournament_id)
+            .all()
+        )
+        counts = dict(
+            db.query(TeamSquad.team_id, func.count(TeamSquad.id))
+            .filter(TeamSquad.tournament_id == tournament_id)
+            .group_by(TeamSquad.team_id)
+            .all()
+        )
+        res = []
+        for tt in tts:
+            tm = tt.team
+            if not tm:
+                continue
+            res.append({
+                "id": str(tm.id),
+                "name": tm.name,
+                "short_name": tm.short_name,
+                "logo_url": tm.logo_url,
+                "primary_color": tm.primary_color,
+                "secondary_color": tm.secondary_color,
+                "owner_name": tm.owner_name,
+                "captain_name": tm.captain_name,
+                "manager_id": str(tm.manager_id) if tm.manager_id else None,
+                "manager_name": tm.manager.full_name if tm.manager else None,
+                "formation": tm.formation,
+                "formation_layout": tm.formation_layout,
+                "tournament_id": str(tt.tournament_id),
+                "group_name": tt.group.name if tt.group else None,
+                "initial_budget": float(tt.initial_budget),
+                "remaining_budget": float(tt.remaining_budget),
+                "total_spent": float(tt.total_spent),
+                "squad_limit": tt.squad_limit,
+                "player_count": counts.get(tm.id, 0),
+            })
+        return res
+    teams = db.query(Team).options(joinedload(Team.manager)).order_by(Team.name.asc()).all()
     return [_serialize_team(db, tm) for tm in teams]
 
 

@@ -272,10 +272,10 @@ export class TournamentsComponent {
     };
     const req = id ? this.api.patch(`/tournaments/${id}`, payload) : this.api.post('/tournaments', payload);
     req.subscribe({
-      next: () => {
+      next: (created: any) => {
         this.modalOpen.set(false);
         this.msg.set(id ? 'Tournament updated.' : 'Tournament created successfully.');
-        this.ctx.loadTournaments();
+        this.ctx.loadTournaments(created?.id || id || undefined);
       },
       error: (err) => this.errMsg.set(err?.error?.detail || 'Failed to save tournament.'),
     });

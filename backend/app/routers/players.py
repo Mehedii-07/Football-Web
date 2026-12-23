@@ -7,7 +7,7 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from openpyxl import load_workbook
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN, assert_tournament_access, require_roles, write_activity_log
@@ -90,7 +90,11 @@ def list_players(
     sort_dir: str = Query(default="desc"),
     db: Session = Depends(get_db),
 ):
-    q = db.query(Player)
+    q = db.query(Player).options(
+        joinedload(Player.current_team),
+        selectinload(Player.cards),
+        joinedload(Player.statistics),
+    )
     if tournament_id:
         q = q.filter(Player.tournament_id == tournament_id)
     if search:
@@ -114,7 +118,16 @@ def list_players(
 
 @router.get("/players/{player_id}")
 def get_player(player_id: uuid.UUID, db: Session = Depends(get_db)):
-    p = db.query(Player).filter(Player.id == player_id).first()
+    p = (
+        db.query(Player)
+        .options(
+            joinedload(Player.current_team),
+            selectinload(Player.cards),
+            joinedload(Player.statistics),
+        )
+        .filter(Player.id == player_id)
+        .first()
+    )
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
     return _serialize_player(p)

@@ -31,7 +31,7 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production-super-secret-football-arena-key}
       JWT_REFRESH_SECRET_KEY: ${JWT_REFRESH_SECRET_KEY:-change-me-in-production-refresh-secret-football-arena-key}
       CORS_ORIGINS: http://localhost:4200,http://localhost:80,http://localhost
-      AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-true}
+      AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-false}
     ports:
       - "8000:8000"
     volumes:
