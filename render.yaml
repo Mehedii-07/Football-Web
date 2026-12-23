@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: bd-united-arena-api
+    runtime: python
+    rootDir: backend
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Paste your Neon PostgreSQL connection string (postgresql://...?sslmode=require)
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: JWT_REFRESH_SECRET_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://bd-united-arena.vercel.app,http://localhost:4200
+      - key: CORS_ORIGIN_REGEX
+        value: https://.*\.vercel\.app
+      - key: AUTO_SEED_DEMO
+        value: "true"
+      - key: ADMIN_USERNAME
+        value: "1234"
+      - key: ADMIN_EMAIL
+        value: "1234@footballarena.io"
+      - key: ADMIN_PASSWORD
+        value: "1234"

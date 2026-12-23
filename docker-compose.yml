@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: football_arena_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-arena_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-arena_pass_2026}
+      POSTGRES_DB: ${POSTGRES_DB:-football_arena}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-arena_user} -d ${POSTGRES_DB:-football_arena}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: football_arena_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-arena_user}:${POSTGRES_PASSWORD:-arena_pass_2026}@postgres:5432/${POSTGRES_DB:-football_arena}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production-super-secret-football-arena-key}
+      JWT_REFRESH_SECRET_KEY: ${JWT_REFRESH_SECRET_KEY:-change-me-in-production-refresh-secret-football-arena-key}
+      CORS_ORIGINS: http://localhost:4200,http://localhost:80,http://localhost
+      AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-true}
+    ports:
+      - "8000:8000"
+    volumes:
+      - backend_uploads:/app/storage
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: football_arena_web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "4200:80"
+
+volumes:
+  postgres_data:
+  backend_uploads:

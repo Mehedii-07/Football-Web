@@ -1,0 +1,21 @@
+# Environment & secrets
+.env
+backend/.env
+
+# Python / Backend artifacts
+backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
+backend/*.db
+backend/*.db-wal
+backend/*.db-shm
+backend/.pytest_cache/
+backend/storage/cards/
+backend/storage/uploads/
+backend/storage/exports/
+
+# Node / Angular artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
