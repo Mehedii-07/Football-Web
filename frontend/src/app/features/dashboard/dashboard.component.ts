@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { Chart, registerables } from 'chart.js';
 import { Activity, Award, Calendar, Gavel, LucideAngularModule, Shield, Trophy, Users } from 'lucide-angular';
 import { ApiService } from '../../core/services/api.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 
 Chart.register(...registerables);
@@ -222,6 +223,7 @@ Chart.register(...registerables);
 export class DashboardComponent implements AfterViewInit, OnDestroy {
   private api = inject(ApiService);
   ctx = inject(TournamentContextService);
+  private liveSync = inject(LiveSyncService);
 
   @ViewChild('teamChartCanvas') teamChartCanvas?: ElementRef<HTMLCanvasElement>;
   @ViewChild('posChartCanvas') posChartCanvas?: ElementRef<HTMLCanvasElement>;
@@ -234,6 +236,7 @@ export class DashboardComponent implements AfterViewInit, OnDestroy {
 
   constructor() {
     effect(() => {
+      this.liveSync.syncTick();
       const tId = this.ctx.activeTournamentId();
       this.fetchOverview(tId);
     });
@@ -249,7 +252,9 @@ export class DashboardComponent implements AfterViewInit, OnDestroy {
   }
 
   fetchOverview(tournamentId: string): void {
-    this.loading.set(true);
+    if (!this.data()) {
+      this.loading.set(true);
+    }
     this.api.get('/dashboard/overview', { tournament_id: tournamentId || undefined }).subscribe({
       next: (res) => {
         this.data.set(res);

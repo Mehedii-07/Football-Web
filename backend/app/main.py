@@ -87,4 +87,18 @@ app.include_router(voice.router, prefix=prefix)
 
 @app.get("/health")
 def health():
-    return {"status": "healthy", "service": "football-arena-api"}
+    from sqlalchemy import inspect, text
+    db_dialect = engine.dialect.name
+    table_count = 0
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        table_count = len(inspect(engine).get_table_names())
+    except Exception as exc:
+        return {"status": "degraded", "service": "bd-united-arena-api", "database": db_dialect, "error": str(exc)}
+    return {
+        "status": "healthy",
+        "service": "bd-united-arena-api",
+        "database": db_dialect,
+        "table_count": table_count,
+    }

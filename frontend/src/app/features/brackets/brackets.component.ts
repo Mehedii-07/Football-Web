@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, computed, effect, inject, signal } from '@angular/core';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 
 @Component({
@@ -75,6 +76,7 @@ export class BracketsComponent {
   private api = inject(ApiService);
   auth = inject(AuthService);
   ctx = inject(TournamentContextService);
+  private liveSync = inject(LiveSyncService);
 
   brackets = signal<any[]>([]);
 
@@ -89,6 +91,7 @@ export class BracketsComponent {
 
   constructor() {
     effect(() => {
+      this.liveSync.matchesTick();
       const tId = this.ctx.activeTournamentId();
       if (tId) this.load(tId);
     });

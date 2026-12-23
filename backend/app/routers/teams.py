@@ -19,6 +19,7 @@ from app.models.auth_audit import User
 from app.models.match import Match, Standing
 from app.models.tournament import Group, Team, TeamSquad, Tournament, TournamentTeam
 from app.schemas.tournament import FormationUpdate, TeamCreate, TeamUpdate
+from app.services.websocket_manager import ws_manager
 
 router = APIRouter(prefix="/teams", tags=["Teams & Squads"])
 
@@ -216,7 +217,7 @@ def get_team_detail(team_id: uuid.UUID, tournament_id: Optional[uuid.UUID] = Non
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-def create_team(
+async def create_team(
     payload: TeamCreate,
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
@@ -273,11 +274,12 @@ def create_team(
     )
     db.commit()
     db.refresh(tm)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "teams", "tournament_id": str(payload.tournament_id) if payload.tournament_id else None})
     return _serialize_team(db, tm, payload.tournament_id)
 
 
 @router.patch("/{team_id}")
-def update_team(
+async def update_team(
     team_id: uuid.UUID,
     payload: TeamUpdate,
     db: Session = Depends(get_db),
@@ -316,6 +318,7 @@ def update_team(
 
     db.commit()
     db.refresh(tm)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "teams", "tournament_id": str(t_id) if t_id else None})
     return _serialize_team(db, tm, t_id)
 
 
@@ -375,7 +378,7 @@ def save_formation(
 
 
 @router.delete("/{team_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_team(
+async def delete_team(
     team_id: uuid.UUID,
     db: Session = Depends(get_db),
     _: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
@@ -385,3 +388,4 @@ def delete_team(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found")
     db.delete(tm)
     db.commit()
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "teams"})

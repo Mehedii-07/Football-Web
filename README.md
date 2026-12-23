@@ -8,7 +8,8 @@
 
 ### 1. Database on Neon (Serverless PostgreSQL)
 1. Create a project on [Neon](https://neon.tech) and copy your connection string (`postgresql://USER:PASSWORD@ep-xxx.neon.tech/neondb?sslmode=require`).
-2. The backend automatically converts `postgres://` or `postgresql://` to `postgresql+psycopg://` and enables `pool_pre_ping=True`, `pool_size=10`, `max_overflow=20`, and `pool_recycle=300` for zero-crash multi-user concurrency.
+2. The backend automatically converts `postgres://` or `postgresql://` to `postgresql+psycopg://` (auto-adding `sslmode=require` for `neon.tech`) and enables `pool_pre_ping=True`, `pool_size=10`, `max_overflow=20`, and `pool_recycle=300` for zero-crash multi-user concurrency.
+3. After deploying to Render (or running `python init_neon.py "<YOUR_NEON_DATABASE_URL>"` locally inside `backend/`), verify `GET https://<your-render-url>/health` returns `"database": "postgresql"` and `"table_count": 22` — Neon's **Tables** view (`neondb.public`) will then show all 22 tables.
 
 ### 2. Backend on Render
 1. Push this repository to GitHub.

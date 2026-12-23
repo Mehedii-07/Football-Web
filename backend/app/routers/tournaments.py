@@ -6,6 +6,7 @@ from app.core.deps import ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN, assert_tourna
 from app.models.auth_audit import User
 from app.models.tournament import Group, Tournament
 from app.schemas.tournament import TournamentCreate, TournamentOut, TournamentUpdate
+from app.services.websocket_manager import ws_manager
 
 router = APIRouter(prefix="/tournaments", tags=["Tournaments"])
 
@@ -24,7 +25,7 @@ def get_tournament(tournament_id: uuid.UUID, db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=TournamentOut, status_code=status.HTTP_201_CREATED)
-def create_tournament(
+async def create_tournament(
     payload: TournamentCreate,
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
@@ -52,11 +53,12 @@ def create_tournament(
     write_audit_log(db, actor=actor, action="TOURNAMENT_CREATE", resource="Tournament", resource_id=str(t.id))
     db.commit()
     db.refresh(t)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "tournaments", "tournament_id": str(t.id)})
     return t
 
 
 @router.patch("/{tournament_id}", response_model=TournamentOut)
-def update_tournament(
+async def update_tournament(
     tournament_id: uuid.UUID,
     payload: TournamentUpdate,
     db: Session = Depends(get_db),
@@ -72,11 +74,12 @@ def update_tournament(
     write_audit_log(db, actor=actor, action="TOURNAMENT_UPDATE", resource="Tournament", resource_id=str(t.id))
     db.commit()
     db.refresh(t)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "tournaments", "tournament_id": str(t.id)})
     return t
 
 
 @router.delete("/{tournament_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_tournament(
+async def delete_tournament(
     tournament_id: uuid.UUID,
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles(ROLE_SUPER_ADMIN)),
@@ -87,6 +90,7 @@ def delete_tournament(
     db.delete(t)
     write_audit_log(db, actor=actor, action="TOURNAMENT_DELETE", resource="Tournament", resource_id=str(tournament_id))
     db.commit()
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "tournaments", "tournament_id": str(tournament_id)})
 
 
 @router.get("/{tournament_id}/groups")

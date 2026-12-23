@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 
 @Component({
@@ -299,6 +300,7 @@ export class TeamsComponent {
   private api = inject(ApiService);
   auth = inject(AuthService);
   ctx = inject(TournamentContextService);
+  private liveSync = inject(LiveSyncService);
 
   teams = signal<any[]>([]);
   teamDetail = signal<any>(null);
@@ -321,6 +323,8 @@ export class TeamsComponent {
 
   constructor() {
     effect(() => {
+      this.liveSync.teamsTick();
+      this.liveSync.auctionsTick();
       const tId = this.ctx.activeTournamentId();
       if (tId) this.load(tId);
     });

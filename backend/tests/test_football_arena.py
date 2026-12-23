@@ -541,8 +541,20 @@ def test_configurable_category_a_one_third_budget_split(client: TestClient):
 
 
 def test_clean_startup_without_default_tournament_or_cards():
-    from app.core.config import Settings
+    from app.core.config import Settings, normalize_database_url
     assert Settings.model_fields["AUTO_SEED_DEMO"].default is False
     assert Settings.model_fields["ADMIN_USERNAME"].default == "1234"
     assert Settings.model_fields["ADMIN_PASSWORD"].default == "1234"
+    neon_url = normalize_database_url("postgresql://user:pass@ep-cool-wave.us-east-2.aws.neon.tech/neondb")
+    assert neon_url.startswith("postgresql+psycopg://")
+    assert "sslmode=require" in neon_url
+
+
+def test_health_reports_database_and_tables(client):
+    res = client.get("/health")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["status"] == "healthy"
+    assert body["database"] in {"sqlite", "postgresql"}
+    assert body["table_count"] >= 20
 

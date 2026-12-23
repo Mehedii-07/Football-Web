@@ -16,6 +16,7 @@ from app.models.player import Player, PlayerCard, PlayerStatistic
 from app.models.tournament import Tournament
 from app.schemas.player import PlayerCardOut, PlayerCreate, PlayerUpdate, VALID_CATEGORIES, VALID_POSITIONS
 from app.services.card_generator import generate_player_card
+from app.services.websocket_manager import ws_manager
 
 router = APIRouter(tags=["Players & Card Studio"])
 
@@ -134,7 +135,7 @@ def get_player(player_id: uuid.UUID, db: Session = Depends(get_db)):
 
 
 @router.post("/players", status_code=status.HTTP_201_CREATED)
-def create_player(
+async def create_player(
     payload: PlayerCreate,
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
@@ -171,11 +172,12 @@ def create_player(
     )
     db.commit()
     db.refresh(p)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "players", "tournament_id": str(p.tournament_id)})
     return _serialize_player(p)
 
 
 @router.patch("/players/{player_id}")
-def update_player(
+async def update_player(
     player_id: uuid.UUID,
     payload: PlayerUpdate,
     db: Session = Depends(get_db),
@@ -199,11 +201,12 @@ def update_player(
     generate_player_card(db, p)
     db.commit()
     db.refresh(p)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "players", "tournament_id": str(p.tournament_id)})
     return _serialize_player(p)
 
 
 @router.delete("/players/{player_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_player(
+async def delete_player(
     player_id: uuid.UUID,
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
@@ -212,8 +215,10 @@ def delete_player(
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
     assert_tournament_access(actor, p.tournament_id)
+    t_id = str(p.tournament_id)
     db.delete(p)
     db.commit()
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "players", "tournament_id": t_id})
 
 
 @router.post("/players/{player_id}/photo")

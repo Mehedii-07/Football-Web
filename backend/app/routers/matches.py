@@ -163,6 +163,7 @@ async def update_match(
     db.refresh(m)
     serialized = _serialize_match(m)
     await ws_manager.broadcast(f"matches:{m.tournament_id}", {"event": "MATCH_UPDATED", "match": serialized})
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "matches", "tournament_id": str(m.tournament_id)})
     return serialized
 
 
@@ -207,6 +208,7 @@ async def add_match_event(
 
     serialized = _serialize_match(m)
     await ws_manager.broadcast(f"matches:{m.tournament_id}", {"event": "MATCH_EVENT", "match": serialized})
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "matches", "tournament_id": str(m.tournament_id)})
     return serialized
 
 

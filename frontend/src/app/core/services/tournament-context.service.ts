@@ -1,5 +1,6 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { ApiService } from './api.service';
+import { LiveSyncService } from './live-sync.service';
 
 export interface TournamentSummary {
   id: string;
@@ -35,6 +36,7 @@ export interface NotificationItem {
 @Injectable({ providedIn: 'root' })
 export class TournamentContextService {
   private api = inject(ApiService);
+  private liveSync = inject(LiveSyncService);
 
   readonly tournaments = signal<TournamentSummary[]>([]);
   readonly activeTournamentId = signal<string>(localStorage.getItem('fa_active_tournament') || '');
@@ -42,6 +44,15 @@ export class TournamentContextService {
   readonly accentTheme = signal<'emerald' | 'gold' | 'crimson'>(
     (localStorage.getItem('fa_accent_theme') as 'emerald' | 'gold' | 'crimson') || 'emerald'
   );
+
+  constructor() {
+    effect(() => {
+      const tick = this.liveSync.tournamentsTick();
+      if (tick > 0) {
+        this.loadTournaments();
+      }
+    });
+  }
 
   readonly activeTournament = computed(() => {
     const id = this.activeTournamentId();

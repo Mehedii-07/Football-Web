@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { ApiService, wsUrl } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 
 @Component({
@@ -164,6 +165,7 @@ export class LiveMatchesComponent implements OnInit, OnDestroy {
   private route = inject(ActivatedRoute);
   auth = inject(AuthService);
   ctx = inject(TournamentContextService);
+  private liveSync = inject(LiveSyncService);
 
   matches = signal<any[]>([]);
   players = signal<any[]>([]);
@@ -172,9 +174,11 @@ export class LiveMatchesComponent implements OnInit, OnDestroy {
 
   ev: any = { event_type: 'GOAL', team_id: '', player_id: '', assist_player_id: '', minute: 15, description: '' };
   private ws?: WebSocket;
+  private currentWsTournamentId = '';
 
   constructor() {
     effect(() => {
+      this.liveSync.matchesTick();
       const tId = this.ctx.activeTournamentId();
       if (tId) this.load(tId);
     });
@@ -204,6 +208,14 @@ export class LiveMatchesComponent implements OnInit, OnDestroy {
   }
 
   connectWs(tId: string): void {
+    if (
+      this.currentWsTournamentId === tId &&
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+    this.currentWsTournamentId = tId;
     this.ws?.close();
     this.ws = new WebSocket(wsUrl(`/ws/matches/${tId}`));
     this.ws.onmessage = (evt) => {

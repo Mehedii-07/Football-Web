@@ -1,6 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, effect, inject, signal } from '@angular/core';
 import { ApiService } from '../../core/services/api.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 
 @Component({
@@ -103,10 +104,12 @@ import { TournamentContextService } from '../../core/services/tournament-context
 export class StatisticsComponent {
   private api = inject(ApiService);
   ctx = inject(TournamentContextService);
+  private liveSync = inject(LiveSyncService);
   stats = signal<any>(null);
 
   constructor() {
     effect(() => {
+      this.liveSync.matchesTick();
       const tId = this.ctx.activeTournamentId();
       if (tId) {
         this.api.get(`/statistics/${tId}`).subscribe((res) => this.stats.set(res));

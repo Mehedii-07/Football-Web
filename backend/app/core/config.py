@@ -7,12 +7,15 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 
 def normalize_database_url(raw_url: str) -> str:
-    """Normalizes Neon/Render postgres:// or postgresql:// URLs to SQLAlchemy psycopg3 driver."""
+    """Normalizes Neon/Render postgres:// or postgresql:// URLs to SQLAlchemy psycopg3 driver with SSL."""
     url = (raw_url or "").strip()
     if url.startswith("postgres://"):
         url = "postgresql+psycopg://" + url[len("postgres://"):]
     elif url.startswith("postgresql://") and "+psycopg" not in url:
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
+    if "neon.tech" in url and "sslmode=" not in url:
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}sslmode=require"
     return url
 
 

@@ -5,6 +5,7 @@ import { RouterLink } from '@angular/router';
 import { Coins, Eye, Gavel, Headphones, LucideAngularModule, Maximize2, Mic, MicOff, PhoneCall, PhoneOff, ShieldCheck, Shuffle, Users, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-angular';
 import { ApiService, wsUrl } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 import { VoiceCallService } from '../../core/services/voice-call.service';
 import { PlayerCardComponent } from '../../shared/components/player-card/player-card.component';
@@ -737,6 +738,7 @@ export class AuctionGroundComponent implements OnInit, OnDestroy {
   auth = inject(AuthService);
   ctx = inject(TournamentContextService);
   voice = inject(VoiceCallService);
+  private liveSync = inject(LiveSyncService);
 
   GavelIcon = Gavel;
   Volume2Icon = Volume2;
@@ -797,6 +799,7 @@ export class AuctionGroundComponent implements OnInit, OnDestroy {
 
   constructor() {
     effect(() => {
+      this.liveSync.auctionsTick();
       const tId = this.ctx.activeTournamentId();
       if (tId) this.loadAuction(tId);
     });
@@ -867,6 +870,13 @@ export class AuctionGroundComponent implements OnInit, OnDestroy {
   }
 
   private connectWs(auctionId: string): void {
+    if (
+      this.currentAuctionId === auctionId &&
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
     this.currentAuctionId = auctionId;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.pingInterval) clearInterval(this.pingInterval);

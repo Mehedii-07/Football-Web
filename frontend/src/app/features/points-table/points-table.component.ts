@@ -3,6 +3,7 @@ import { Component, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 
 @Component({
@@ -114,6 +115,7 @@ export class PointsTableComponent {
   private api = inject(ApiService);
   auth = inject(AuthService);
   ctx = inject(TournamentContextService);
+  private liveSync = inject(LiveSyncService);
 
   standings = signal<any[]>([]);
   groups = signal<any[]>([]);
@@ -121,6 +123,7 @@ export class PointsTableComponent {
 
   constructor() {
     effect(() => {
+      this.liveSync.matchesTick();
       const tId = this.ctx.activeTournamentId();
       if (tId) {
         this.api.get<any[]>(`/tournaments/${tId}/groups`).subscribe((g) => this.groups.set(g));

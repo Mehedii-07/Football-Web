@@ -3,6 +3,7 @@ import { Component, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { API_BASE, ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 import { PlayerCardComponent } from '../../shared/components/player-card/player-card.component';
 
@@ -87,6 +88,7 @@ export class CardStudioComponent {
   private api = inject(ApiService);
   auth = inject(AuthService);
   ctx = inject(TournamentContextService);
+  private liveSync = inject(LiveSyncService);
 
   apiBase = API_BASE;
   players = signal<any[]>([]);
@@ -95,6 +97,8 @@ export class CardStudioComponent {
 
   constructor() {
     effect(() => {
+      this.liveSync.playersTick();
+      this.liveSync.auctionsTick();
       const tId = this.ctx.activeTournamentId();
       if (tId) {
         this.api.get<any[]>('/players', { tournament_id: tId }).subscribe((res) => this.players.set(res));

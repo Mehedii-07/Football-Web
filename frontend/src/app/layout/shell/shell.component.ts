@@ -18,6 +18,7 @@ import {
   LogOut,
   Menu,
   MonitorPlay,
+  RefreshCw,
   Settings,
   Shield,
   Sparkles,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-angular';
 import { LucideAngularModule } from 'lucide-angular';
 import { AuthService } from '../../core/services/auth.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 import { ApiService } from '../../core/services/api.service';
 
@@ -158,6 +160,17 @@ interface NavItem {
           </div>
 
           <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+            <!-- Auto-Refresh Live Sync Pill -->
+            <button
+              (click)="liveSync.toggleAutoRefresh()"
+              title="Toggle Automatic Live Refresh"
+              class="px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 transition-colors"
+              [ngClass]="liveSync.autoRefresh() ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300' : 'bg-slate-900 border-slate-700 text-slate-400'"
+            >
+              <lucide-icon [img]="RefreshIcon" class="w-3.5 h-3.5" [class.animate-spin]="liveSync.wsLive() && liveSync.autoRefresh()"></lucide-icon>
+              <span class="hidden md:inline">{{ liveSync.autoRefresh() ? 'Auto-Refresh ON' : 'Auto-Refresh OFF' }}</span>
+            </button>
+
             @if (auth.isAdmin()) {
               <div class="relative">
                 <button
@@ -251,6 +264,7 @@ interface NavItem {
 export class ShellComponent implements OnInit {
   auth = inject(AuthService);
   ctx = inject(TournamentContextService);
+  liveSync = inject(LiveSyncService);
   private api = inject(ApiService);
 
   mobileMenuOpen = signal(false);
@@ -267,6 +281,7 @@ export class ShellComponent implements OnInit {
   IdCardIcon = IdCard;
   ShieldIcon = Shield;
   AwardIcon = Award;
+  RefreshIcon = RefreshCw;
 
   private readonly navItems: NavItem[] = [
     { label: 'Live Auction', route: '/auction-ground', icon: MonitorPlay, spectatorAllowed: true, captainAllowed: true },

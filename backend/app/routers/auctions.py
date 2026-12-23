@@ -255,7 +255,7 @@ def list_auctions(tournament_id: Optional[uuid.UUID] = None, db: Session = Depen
 
 
 @router.post("/auctions", status_code=status.HTTP_201_CREATED)
-def create_auction(
+async def create_auction(
     payload: AuctionCreate,
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
@@ -289,6 +289,7 @@ def create_auction(
         ))
     db.commit()
     db.refresh(auction)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "auctions", "tournament_id": str(auction.tournament_id)})
     return build_auction_snapshot(db, auction)
 
 
@@ -460,6 +461,7 @@ async def api_sell_lot(
             }
         },
     )
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "auctions", "tournament_id": str(a.tournament_id)})
     return build_auction_snapshot(db, a)
 
 

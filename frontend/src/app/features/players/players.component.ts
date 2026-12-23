@@ -3,6 +3,7 @@ import { Component, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { API_BASE, ApiService, mediaUrl } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
 import { PlayerCardComponent } from '../../shared/components/player-card/player-card.component';
 
@@ -258,6 +259,7 @@ export class PlayersComponent {
   private api = inject(ApiService);
   auth = inject(AuthService);
   ctx = inject(TournamentContextService);
+  private liveSync = inject(LiveSyncService);
 
   apiBase = API_BASE;
   media = mediaUrl;
@@ -293,6 +295,8 @@ export class PlayersComponent {
 
   constructor() {
     effect(() => {
+      this.liveSync.playersTick();
+      this.liveSync.auctionsTick();
       const tId = this.ctx.activeTournamentId();
       if (tId) this.loadPlayers();
     });
