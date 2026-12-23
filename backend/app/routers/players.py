@@ -15,7 +15,7 @@ from app.models.auth_audit import User
 from app.models.player import Player, PlayerCard, PlayerStatistic
 from app.models.tournament import Tournament
 from app.schemas.player import PlayerCardOut, PlayerCreate, PlayerUpdate, VALID_CATEGORIES, VALID_POSITIONS
-from app.services.card_generator import generate_player_card
+from app.services.card_generator import CARD_DESIGN_TAG, generate_player_card
 from app.services.websocket_manager import ws_manager
 
 router = APIRouter(tags=["Players & Card Studio"])
@@ -318,7 +318,7 @@ async def bulk_import_players(
 
 
 @router.post("/cards/{player_id}/generate", response_model=PlayerCardOut)
-def regenerate_card(
+async def regenerate_card(
     player_id: uuid.UUID,
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
@@ -330,7 +330,26 @@ def regenerate_card(
     card = generate_player_card(db, p)
     db.commit()
     db.refresh(card)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "players", "tournament_id": str(p.tournament_id)})
     return card
+
+
+@router.post("/cards/regenerate-all")
+async def regenerate_all_cards(
+    tournament_id: Optional[uuid.UUID] = Query(default=None),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
+):
+    q = db.query(Player)
+    if tournament_id:
+        assert_tournament_access(actor, tournament_id)
+        q = q.filter(Player.tournament_id == tournament_id)
+    players = q.all()
+    for p in players:
+        generate_player_card(db, p)
+    db.commit()
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "players", "tournament_id": str(tournament_id) if tournament_id else None})
+    return {"regenerated": len(players)}
 
 
 @router.get("/cards/share/{share_token}")
@@ -353,7 +372,7 @@ def download_card(player_id: uuid.UUID, fmt: str = Query(default="png"), db: Ses
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
     card = db.query(PlayerCard).filter(PlayerCard.player_id == player_id, PlayerCard.is_latest.is_(True)).first()
-    if not card:
+    if not card or CARD_DESIGN_TAG not in card.png_url:
         card = generate_player_card(db, p)
         db.commit()
     rel = card.pdf_url if fmt == "pdf" else card.png_url
