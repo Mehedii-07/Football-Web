@@ -1,10 +1,20 @@
 import uuid
 from datetime import date
 from typing import Optional
-from sqlalchemy import Boolean, Date, Float, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import Boolean, Date, Float, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 from app.models.base import TimestampMixin, UUIDMixin
+
+
+class MediaAsset(Base, UUIDMixin, TimestampMixin):
+    """Stores uploaded photos & custom/generated player cards in PostgreSQL so files survive Render restarts."""
+
+    __tablename__ = "media_assets"
+
+    storage_key: Mapped[str] = mapped_column(String(260), unique=True, nullable=False, index=True)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
 class Player(Base, UUIDMixin, TimestampMixin):
@@ -14,6 +24,7 @@ class Player(Base, UUIDMixin, TimestampMixin):
     player_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(String(160), nullable=False, index=True)
     photo_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    custom_card_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     date_of_birth: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     nationality: Mapped[str] = mapped_column(String(80), default="International", nullable=False)
     position: Mapped[str] = mapped_column(String(10), nullable=False, index=True)  # GK, CB, LB, RB, CDM, CM, CAM, LW, RW, ST

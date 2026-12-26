@@ -6,10 +6,21 @@
 
 ## Cloud Deployment (Neon + Render + Vercel)
 
-### 1. Database on Neon (Serverless PostgreSQL)
-1. Create a project on [Neon](https://neon.tech) and copy your connection string (`postgresql://USER:PASSWORD@ep-xxx.neon.tech/neondb?sslmode=require`).
-2. The backend automatically converts `postgres://` or `postgresql://` to `postgresql+psycopg://` (auto-adding `sslmode=require` for `neon.tech`) and enables `pool_pre_ping=True`, `pool_size=10`, `max_overflow=20`, and `pool_recycle=300` for zero-crash multi-user concurrency.
-3. After deploying to Render (or running `python init_neon.py "<YOUR_NEON_DATABASE_URL>"` locally inside `backend/`), verify `GET https://<your-render-url>/health` returns `"database": "postgresql"` and `"table_count": 22` — Neon's **Tables** view (`neondb.public`) will then show all 22 tables.
+### 1. Database on PostgreSQL (pgAdmin Local OR Neon Cloud)
+1. **Local pgAdmin (PostgreSQL 18 on your PC):**
+   ```powershell
+   cd "d:\BD United Arena\backend"
+   .\.venv\Scripts\python setup_postgres.py --password "YOUR_PGADMIN_POSTGRES_PASSWORD"
+   ```
+   This creates the `football_arena` database in pgAdmin if missing, saves `DATABASE_URL` into `backend/.env`, runs all Alembic migrations (`23` tables including `media_assets` for persistent images/cards), and initializes Admin (`1234` / `1234`).
+2. **Cloud Neon PostgreSQL + Render:**
+   - Copy your Neon connection string (`postgresql://USER:PASSWORD@ep-xxx.neon.tech/neondb?sslmode=require`) and paste it into Render's `DATABASE_URL` environment variable (do **not** omit `DATABASE_URL`, otherwise Render falls back to temporary SQLite).
+   - Or initialize Neon directly from your PC:
+     ```powershell
+     cd "d:\BD United Arena\backend"
+     .\.venv\Scripts\python init_neon.py "PASTE_YOUR_NEON_URL_HERE"
+     ```
+   - Verify `GET https://<your-render-url>/health` returns `"database": "postgresql"`, `"is_persistent_postgres": true`, and `"table_count": 24` (`23` app tables + `alembic_version`). All uploaded player photos and custom imported player cards are also stored in PostgreSQL `media_assets` so they survive Render restarts.
 
 ### 2. Backend on Render
 1. Push this repository to GitHub.

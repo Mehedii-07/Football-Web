@@ -74,6 +74,7 @@ def build_auction_snapshot(db: Session, auction: Auction) -> dict:
                 "player_code": p.player_code,
                 "full_name": p.full_name,
                 "photo_url": p.photo_url,
+                "custom_card_url": p.custom_card_url,
                 "nationality": p.nationality,
                 "position": p.position,
                 "jersey_number": p.jersey_number,

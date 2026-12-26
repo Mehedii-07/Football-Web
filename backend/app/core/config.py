@@ -7,8 +7,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 
 def normalize_database_url(raw_url: str) -> str:
-    """Normalizes Neon/Render postgres:// or postgresql:// URLs to SQLAlchemy psycopg3 driver with SSL."""
-    url = (raw_url or "").strip()
+    """Normalizes Neon/Render/pgAdmin postgres:// or postgresql:// URLs to SQLAlchemy psycopg3 driver."""
+    url = (raw_url or "").strip().strip('"').strip("'")
+    if url.startswith("psql "):
+        url = url[5:].strip().strip('"').strip("'")
     if url.startswith("postgres://"):
         url = "postgresql+psycopg://" + url[len("postgres://"):]
     elif url.startswith("postgresql://") and "+psycopg" not in url:
@@ -21,7 +23,7 @@ def normalize_database_url(raw_url: str) -> str:
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=(str(BASE_DIR / ".env"), str(BASE_DIR.parent / ".env"), ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )

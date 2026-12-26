@@ -12,6 +12,7 @@ class PlayerCreate(BaseModel):
     tournament_id: uuid.UUID
     full_name: str = Field(..., min_length=2, max_length=160)
     photo_url: Optional[str] = None
+    custom_card_url: Optional[str] = None
     date_of_birth: Optional[date] = None
     nationality: str = "International"
     position: str = Field(..., description="GK, CB, LB, RB, CDM, CM, CAM, LW, RW, ST")
@@ -35,6 +36,7 @@ class PlayerCreate(BaseModel):
 class PlayerUpdate(BaseModel):
     full_name: Optional[str] = None
     photo_url: Optional[str] = None
+    custom_card_url: Optional[str] = None
     date_of_birth: Optional[date] = None
     nationality: Optional[str] = None
     position: Optional[str] = None

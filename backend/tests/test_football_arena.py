@@ -548,6 +548,9 @@ def test_clean_startup_without_default_tournament_or_cards():
     neon_url = normalize_database_url("postgresql://user:pass@ep-cool-wave.us-east-2.aws.neon.tech/neondb")
     assert neon_url.startswith("postgresql+psycopg://")
     assert "sslmode=require" in neon_url
+    pasted_psql = normalize_database_url("psql 'postgresql://user:pass@ep-cool-wave.us-east-2.aws.neon.tech/neondb?sslmode=require'")
+    assert pasted_psql.startswith("postgresql+psycopg://")
+    assert "'" not in pasted_psql
 
 
 def test_health_reports_database_and_tables(client):
@@ -556,5 +559,84 @@ def test_health_reports_database_and_tables(client):
     body = res.json()
     assert body["status"] == "healthy"
     assert body["database"] in {"sqlite", "postgresql"}
-    assert body["table_count"] >= 20
+    assert "is_persistent_postgres" in body
+    assert body["table_count"] >= 21
+
+
+def test_custom_player_card_import_extract_auction_display_and_media_persistence(client: TestClient):
+    import io
+    from pathlib import Path
+    from PIL import Image
+    from app.core.config import settings
+
+    admin_token = _login(client, "1234", "1234")
+    t_id = client.get("/api/v1/tournaments").json()[0]["id"]
+
+    # Create a custom gold-framed PNG card image (simulating user-created card)
+    buf = io.BytesIO()
+    img = Image.new("RGBA", (300, 420), (212, 165, 68, 255))
+    img.save(buf, format="PNG")
+    buf.seek(0)
+
+    # 1. Extract data from imported custom card filename & artwork
+    ext_res = client.post(
+        "/api/v1/cards/extract",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        files={"file": ("Jamal_Bhuyan_CDM_89_CatA_750K.png", buf.getvalue(), "image/png")},
+    )
+    assert ext_res.status_code == 200, ext_res.text
+    ext_data = ext_res.json()
+    assert ext_data["custom_card_url"].startswith("/storage/uploads/")
+    assert ext_data["position"] == "CDM"
+    assert ext_data["category"] == "CATEGORY_A"
+    assert ext_data["overall_rating"] == 89
+    assert ext_data["card_value"] == 750000.0
+    assert "Jamal" in ext_data["full_name"]
+
+    # Verify DB-backed storage survives deleting local disk file
+    stored_filename = Path(ext_data["custom_card_url"]).name
+    disk_file = settings.uploads_dir / stored_filename
+    if disk_file.exists():
+        disk_file.unlink()
+    media_get = client.get(ext_data["custom_card_url"])
+    assert media_get.status_code == 200
+    assert media_get.headers["content-type"] == "image/png"
+
+    # 2. Save player with custom_card_url and verify Auction snapshot exposes it
+    create_res = client.post(
+        "/api/v1/players",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "tournament_id": t_id,
+            "full_name": ext_data["full_name"],
+            "nationality": "Bangladesh",
+            "position": ext_data["position"],
+            "category": ext_data["category"],
+            "overall_rating": ext_data["overall_rating"],
+            "base_price": ext_data["base_price"],
+            "jersey_number": 6,
+            "custom_card_url": ext_data["custom_card_url"],
+        },
+    )
+    assert create_res.status_code == 201, create_res.text
+    created = create_res.json()
+    assert created["custom_card_url"] == ext_data["custom_card_url"]
+
+    # Verify Download PNG & PDF serve cleanly even with custom card
+    assert client.get(f"/api/v1/cards/{created['id']}/download?fmt=png").status_code == 200
+    pdf_dl = client.get(f"/api/v1/cards/{created['id']}/download?fmt=pdf")
+    assert pdf_dl.status_code == 200
+    assert pdf_dl.content.startswith(b"%PDF")
+
+    # Verify Auctions API includes custom_card_url in queued/current lots
+    new_auc = client.post(
+        "/api/v1/auctions",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"tournament_id": t_id, "title": "Custom Card Showcase Auction", "min_bid_increment": 50000, "countdown_seconds": 30},
+    )
+    assert new_auc.status_code == 201, new_auc.text
+    snap = new_auc.json()
+    matching = [q for q in snap["queued_lots"] if q["player"]["id"] == created["id"]]
+    assert len(matching) == 1
+    assert matching[0]["player"]["custom_card_url"] == ext_data["custom_card_url"]
 

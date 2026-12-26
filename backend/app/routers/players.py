@@ -15,7 +15,9 @@ from app.models.auth_audit import User
 from app.models.player import Player, PlayerCard, PlayerStatistic
 from app.models.tournament import Tournament
 from app.schemas.player import PlayerCardOut, PlayerCreate, PlayerUpdate, VALID_CATEGORIES, VALID_POSITIONS
+from app.services.card_extractor import extract_player_card_data
 from app.services.card_generator import CARD_DESIGN_TAG, generate_player_card
+from app.services.media_store import load_media_bytes, save_media_bytes
 from app.services.websocket_manager import ws_manager
 
 router = APIRouter(tags=["Players & Card Studio"])
@@ -31,6 +33,7 @@ def _serialize_player(p: Player) -> dict:
         "player_code": p.player_code,
         "full_name": p.full_name,
         "photo_url": p.photo_url,
+        "custom_card_url": p.custom_card_url,
         "date_of_birth": p.date_of_birth.isoformat() if p.date_of_birth else None,
         "nationality": p.nationality,
         "position": p.position,
@@ -242,15 +245,85 @@ async def upload_player_photo(
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Image exceeds 5MB limit")
 
     filename = f"player_{p.player_code}_{secrets.token_hex(4)}{ext}"
-    out_path = settings.uploads_dir / filename
-    out_path.write_bytes(content)
-
-    p.photo_url = f"/storage/uploads/{filename}"
+    p.photo_url = save_media_bytes(db, f"uploads/{filename}", content, file.content_type)
     db.flush()
     generate_player_card(db, p)
     db.commit()
     db.refresh(p)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "players", "tournament_id": str(p.tournament_id)})
     return _serialize_player(p)
+
+
+@router.post("/cards/extract")
+async def extract_custom_card(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
+):
+    """Uploads a user-created player card image, stores it in PostgreSQL/disk, and extracts player info, category & card value."""
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_IMAGE_EXT:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only PNG, JPG, JPEG, or WEBP card images are allowed")
+
+    content = await file.read()
+    if len(content) > settings.MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Card image exceeds 5MB limit")
+
+    try:
+        extracted = extract_player_card_data(content, file.filename or f"card{ext}")
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid image file: {exc}")
+
+    key = f"uploads/custom_card_{secrets.token_hex(6)}{ext}"
+    custom_card_url = save_media_bytes(db, key, content, file.content_type)
+    db.commit()
+    return {
+        "custom_card_url": custom_card_url,
+        **extracted,
+    }
+
+
+@router.post("/players/{player_id}/custom-card")
+async def upload_player_custom_card(
+    player_id: uuid.UUID,
+    apply_extracted: bool = Query(default=False),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles(ROLE_SUPER_ADMIN, ROLE_TOURNAMENT_ADMIN)),
+):
+    """Attaches a custom imported player card to an existing player and syncs it to Auction & Card Studio."""
+    p = db.query(Player).filter(Player.id == player_id).first()
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
+    assert_tournament_access(actor, p.tournament_id)
+
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in ALLOWED_IMAGE_EXT:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only PNG, JPG, JPEG, or WEBP images are allowed")
+
+    content = await file.read()
+    if len(content) > settings.MAX_UPLOAD_SIZE_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Image exceeds 5MB limit")
+
+    extracted = extract_player_card_data(content, file.filename or f"card{ext}")
+    key = f"uploads/custom_card_{p.player_code}_{secrets.token_hex(4)}{ext}"
+    p.custom_card_url = save_media_bytes(db, key, content, file.content_type)
+
+    if apply_extracted:
+        p.category = extracted["category"]
+        p.base_price = extracted["base_price"]
+        p.overall_rating = extracted["overall_rating"]
+        p.position = extracted["position"]
+
+    db.flush()
+    generate_player_card(db, p)
+    db.commit()
+    db.refresh(p)
+    await ws_manager.broadcast("notifications:global", {"event": "DATA_SYNC", "scope": "players", "tournament_id": str(p.tournament_id)})
+    return {
+        "player": _serialize_player(p),
+        "extracted": extracted,
+    }
 
 
 @router.post("/players/import")
@@ -368,18 +441,28 @@ def get_shared_card(share_token: str, db: Session = Depends(get_db)):
 
 @router.get("/cards/{player_id}/download")
 def download_card(player_id: uuid.UUID, fmt: str = Query(default="png"), db: Session = Depends(get_db)):
+    from fastapi import Response
     p = db.query(Player).filter(Player.id == player_id).first()
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
     card = db.query(PlayerCard).filter(PlayerCard.player_id == player_id, PlayerCard.is_latest.is_(True)).first()
-    if not card or CARD_DESIGN_TAG not in card.png_url:
+    if not card or (not p.custom_card_url and CARD_DESIGN_TAG not in card.png_url):
         card = generate_player_card(db, p)
         db.commit()
     rel = card.pdf_url if fmt == "pdf" else card.png_url
-    file_path = settings.cards_dir / Path(rel).name
-    if not file_path.exists():
+    loaded = load_media_bytes(db, rel)
+    if not loaded:
         card = generate_player_card(db, p)
         db.commit()
-        file_path = settings.cards_dir / Path(card.pdf_url if fmt == "pdf" else card.png_url).name
+        rel = card.pdf_url if fmt == "pdf" else card.png_url
+        loaded = load_media_bytes(db, rel)
+    if not loaded:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card asset could not be generated")
+    raw_bytes, _ = loaded
     media = "application/pdf" if fmt == "pdf" else "image/png"
-    return FileResponse(path=file_path, media_type=media, filename=f"{p.player_code}_{p.full_name.replace(' ', '_')}.{fmt}")
+    safe_name = f"{p.player_code}_{p.full_name.replace(' ', '_')}.{fmt}"
+    return Response(
+        content=raw_bytes,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )

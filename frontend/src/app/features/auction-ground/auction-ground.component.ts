@@ -3,7 +3,7 @@ import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Coins, Eye, Gavel, Headphones, LucideAngularModule, Maximize2, Mic, MicOff, PhoneCall, PhoneOff, ShieldCheck, Shuffle, Users, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-angular';
-import { ApiService, wsUrl } from '../../core/services/api.service';
+import { ApiService, mediaUrl, wsUrl } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { LiveSyncService } from '../../core/services/live-sync.service';
 import { TournamentContextService } from '../../core/services/tournament-context.service';
@@ -577,15 +577,40 @@ import { PlayerCardComponent } from '../../shared/components/player-card/player-
                 </div>
               </div>
             } @else {
-              <div class="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
-                @for (q of auction().queued_lots; track q.id) {
+              <div class="space-y-2.5">
+                <div class="flex flex-wrap items-center gap-1.5">
                   <button
-                    (click)="startLot(q.id)"
-                    class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-emerald-500 hover:text-slate-950 border border-slate-700 text-xs text-slate-200 transition-colors"
+                    (click)="queueCategoryFilter.set('')"
+                    class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase border"
+                    [ngClass]="queueCategoryFilter() === '' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-700'"
                   >
-                    Call: <b>{{ q.player?.full_name }}</b> ({{ q.player?.category?.replace('_', ' ') }} • {{ q.player?.position }})
+                    All ({{ auction().queued_lots.length }})
                   </button>
-                }
+                  @for (cat of categoryTabs; track cat.key) {
+                    @if (queueCategoryCount(cat.key) > 0) {
+                      <button
+                        (click)="queueCategoryFilter.set(cat.key)"
+                        class="px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase border"
+                        [ngClass]="queueCategoryFilter() === cat.key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'"
+                      >
+                        {{ cat.short }} ({{ queueCategoryCount(cat.key) }})
+                      </button>
+                    }
+                  }
+                </div>
+                <div class="flex flex-wrap gap-2 max-h-40 overflow-y-auto">
+                  @for (q of filteredQueuedLots(); track q.id) {
+                    <button
+                      (click)="startLot(q.id)"
+                      class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-emerald-500 hover:text-slate-950 border border-slate-700 text-xs text-slate-200 transition-colors flex items-center gap-2"
+                    >
+                      @if (q.player?.custom_card_url || q.player?.card_png_url || q.player?.photo_url) {
+                        <img [src]="media(q.player?.custom_card_url || q.player?.card_png_url || q.player?.photo_url)" class="w-6 h-8 rounded object-cover border border-white/20" />
+                      }
+                      <span>Call: <b>{{ q.player?.full_name }}</b> ({{ q.player?.category?.replace('_', ' ') }} • \${{ q.base_price.toLocaleString() }})</span>
+                    </button>
+                  }
+                </div>
               </div>
             }
           </div>
@@ -676,21 +701,52 @@ import { PlayerCardComponent } from '../../shared/components/player-card/player-
           </div>
         </div>
 
-        <!-- Up Next Queue Strip (Multi-User Visibility) -->
+        <!-- Up Next Queue Strip (Category-Wise & Imported Card Thumbnails) -->
         @if (auction().queued_lots.length > 0) {
-          <div class="rounded-2xl arena-card-surface p-4 border border-slate-800">
-            <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5">
-              Up Next in Auction Queue ({{ auction().queued_lots.length }} Cards Remaining)
+          <div class="rounded-2xl arena-card-surface p-4 border border-slate-800 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Up Next in Auction Queue — Category-Wise ({{ filteredQueuedLots().length }} / {{ auction().queued_lots.length }} Cards)
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  (click)="queueCategoryFilter.set('')"
+                  class="px-2.5 py-0.5 rounded-lg text-[10px] font-bold uppercase border"
+                  [ngClass]="queueCategoryFilter() === '' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-700'"
+                >
+                  All
+                </button>
+                @for (cat of categoryTabs; track cat.key) {
+                  @if (queueCategoryCount(cat.key) > 0) {
+                    <button
+                      (click)="queueCategoryFilter.set(cat.key)"
+                      class="px-2.5 py-0.5 rounded-lg text-[10px] font-bold uppercase border"
+                      [ngClass]="queueCategoryFilter() === cat.key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'"
+                    >
+                      {{ cat.short }} ({{ queueCategoryCount(cat.key) }})
+                    </button>
+                  }
+                }
+              </div>
             </div>
             <div class="flex gap-2.5 overflow-x-auto pb-1">
-              @for (q of auction().queued_lots.slice(0, 8); track q.id) {
-                <div class="shrink-0 w-44 p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs">
-                  <div class="flex items-center justify-between text-[10px] text-amber-300 font-bold">
-                    <span>#{{ q.lot_order }} {{ q.player?.position }}</span>
-                    <span>OVR {{ q.player?.overall_rating }}</span>
+              @for (q of filteredQueuedLots().slice(0, 12); track q.id) {
+                <div class="shrink-0 w-48 p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 text-xs flex items-center gap-2.5">
+                  @if (q.player?.custom_card_url || q.player?.card_png_url || q.player?.photo_url) {
+                    <img
+                      [src]="media(q.player?.custom_card_url || q.player?.card_png_url || q.player?.photo_url)"
+                      class="w-10 h-14 rounded-lg object-cover border border-amber-400/30 shrink-0"
+                    />
+                  }
+                  <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between text-[10px] text-amber-300 font-bold">
+                      <span>#{{ q.lot_order }} {{ q.player?.position }}</span>
+                      <span>OVR {{ q.player?.overall_rating }}</span>
+                    </div>
+                    <div class="font-bold text-white truncate mt-0.5">{{ q.player?.full_name }}</div>
+                    <div class="text-[9.5px] text-slate-400 uppercase truncate">{{ q.player?.category?.replace('_', ' ') }}</div>
+                    <div class="text-[11px] text-emerald-300 mt-0.5">Value: \${{ q.base_price.toLocaleString() }}</div>
                   </div>
-                  <div class="font-bold text-white truncate mt-1">{{ q.player?.full_name }}</div>
-                  <div class="text-[11px] text-emerald-300 mt-0.5">Base: \${{ q.base_price.toLocaleString() }}</div>
                 </div>
               }
             </div>
@@ -739,6 +795,16 @@ export class AuctionGroundComponent implements OnInit, OnDestroy {
   ctx = inject(TournamentContextService);
   voice = inject(VoiceCallService);
   private liveSync = inject(LiveSyncService);
+  media = mediaUrl;
+
+  categoryTabs = [
+    { key: 'SPECIAL', short: 'Special' },
+    { key: 'CATEGORY_A', short: 'Cat A' },
+    { key: 'CATEGORY_B', short: 'Cat B' },
+    { key: 'CATEGORY_C', short: 'Cat C' },
+    { key: 'CATEGORY_D', short: 'Cat D' },
+  ];
+  queueCategoryFilter = signal('');
 
   GavelIcon = Gavel;
   Volume2Icon = Volume2;
@@ -796,6 +862,17 @@ export class AuctionGroundComponent implements OnInit, OnDestroy {
     const total = this.auction()?.countdown_seconds || 30;
     return Math.min(100, Math.max(0, (this.timerSeconds() / total) * 100));
   });
+
+  filteredQueuedLots = computed(() => {
+    const lots = this.auction()?.queued_lots || [];
+    const cat = this.queueCategoryFilter();
+    if (!cat) return lots;
+    return lots.filter((q: any) => q.player?.category === cat);
+  });
+
+  queueCategoryCount(cat: string): number {
+    return (this.auction()?.queued_lots || []).filter((q: any) => q.player?.category === cat).length;
+  }
 
   constructor() {
     effect(() => {

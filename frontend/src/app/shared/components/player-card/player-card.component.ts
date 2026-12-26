@@ -7,6 +7,7 @@ export interface PlayerCardData {
   player_code?: string;
   full_name: string;
   photo_url?: string | null;
+  custom_card_url?: string | null;
   nationality?: string;
   position: string;
   jersey_number?: number;
@@ -35,6 +36,40 @@ let nextCardSvgId = 1;
       class="fut-card-wrapper relative select-none mx-auto group transition-transform duration-300 hover:-translate-y-1 hover:scale-[1.02]"
       [ngClass]="sizeClass"
     >
+      @if (player.custom_card_url) {
+        <div
+          class="relative w-full h-full rounded-2xl overflow-hidden border-2 bg-slate-950/90 shadow-[0_18px_36px_rgba(0,0,0,0.72)] flex flex-col justify-between"
+          [ngStyle]="{ 'border-color': tierStyle().metalHi }"
+        >
+          <img
+            [src]="media(player.custom_card_url)"
+            [alt]="player.full_name"
+            class="w-full h-full object-contain bg-gradient-to-b from-slate-950 via-indigo-950/70 to-slate-950"
+          />
+          <div class="absolute top-2 left-2 right-2 flex items-center justify-between gap-1 pointer-events-none">
+            <span class="px-2 py-0.5 rounded-full bg-slate-950/85 border border-white/20 text-[9px] font-bold uppercase tracking-wider backdrop-blur-sm" [ngStyle]="{ color: tierStyle().accent }">
+              {{ tierStyle().label }}
+            </span>
+            <span class="px-1.5 py-0.5 rounded-full bg-slate-950/85 border border-white/15 text-[9px] font-mono text-white/90">
+              {{ player.player_code || 'IMPORT' }}
+            </span>
+          </div>
+          <div class="absolute bottom-2 left-2 right-2 rounded-xl bg-slate-950/88 border border-white/15 px-2.5 py-1.5 backdrop-blur-md text-center pointer-events-none">
+            <div class="font-display font-bold text-xs uppercase text-white truncate">{{ player.full_name }}</div>
+            <div class="text-[9.5px] font-bold uppercase tracking-wider truncate" [ngStyle]="{ color: tierStyle().accent }">
+              {{ player.position }} • OVR {{ player.overall_rating }} •
+              @if (player.sold_price) {
+                SOLD {{ formatPrice(player.sold_price) }}
+              } @else {
+                VALUE {{ formatPrice(player.base_price || 100000) }}
+              }
+            </div>
+            <div class="text-[8.5px] text-slate-300 uppercase tracking-widest truncate">
+              {{ player.current_team_name || 'Auction Pool' }}
+            </div>
+          </div>
+        </div>
+      } @else {
       <!-- SVG Celestial Winged Frame + Nebula + Marble Drape + Laurel Wreaths + Hex Gem -->
       <svg
         viewBox="0 0 300 420"
@@ -277,6 +312,7 @@ let nextCardSvgId = 1;
           </div>
         </div>
       </div>
+      }
     </div>
   `,
 })

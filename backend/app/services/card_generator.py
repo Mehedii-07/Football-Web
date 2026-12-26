@@ -1,8 +1,12 @@
+import io
+import json
 import math
 from pathlib import Path
 import random
 import secrets
+from typing import Optional
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL.PngImagePlugin import PngInfo
 from reportlab.lib.pagesizes import A5
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas as pdf_canvas
@@ -10,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.player import Player, PlayerCard
+from app.services.media_store import load_media_bytes, save_media_bytes
 
 
 CATEGORY_TO_TEMPLATE = {
@@ -328,7 +333,7 @@ def _draw_top_crest_glyph(draw: ImageDraw.ImageDraw, cx: int, cy: int, pal: dict
     draw.arc((cx - 22, cy - 16, cx + 22, cy + 16), start=200, end=340, fill=(*pal["wing_glow"], 230), width=2)
 
 
-def _draw_celestial_card(player: Player, tier: str, out_png: Path) -> None:
+def _draw_celestial_card(player: Player, tier: str, out_png: Path, db: Optional[Session] = None) -> None:
     w, h = 750, 1050
     pal = TIER_PALETTES.get(tier, TIER_PALETTES["GOLD"])
     cx = w // 2
@@ -488,25 +493,34 @@ def _draw_celestial_card(player: Player, tier: str, out_png: Path) -> None:
     ph_box = photo_box[3] - photo_box[1]
     photo_loaded = False
     if player.photo_url:
-        local_rel = player.photo_url.lstrip("/")
-        candidates = [
-            settings.STORAGE_DIR.parent / local_rel,
-            settings.uploads_dir / Path(player.photo_url).name,
-        ]
-        for cand in candidates:
-            if cand.exists() and cand.is_file():
+        loaded_img = None
+        if db is not None:
+            media_loaded = load_media_bytes(db, player.photo_url)
+            if media_loaded:
                 try:
-                    p_img = Image.open(cand).convert("RGBA")
-                    p_img = ImageOps.fit(p_img, (pw_box, ph_box), method=Image.Resampling.LANCZOS)
-                    p_mask = Image.new("L", (pw_box, ph_box), 0)
-                    ImageDraw.Draw(p_mask).rounded_rectangle((0, 0, pw_box, ph_box), radius=42, fill=255)
-                    canvas.paste(p_img, (photo_box[0], photo_box[1]), p_mask)
-                    gd.rounded_rectangle(photo_box, radius=42, outline=(*pal["metal_hi"], 250), width=5)
-                    gd.rounded_rectangle((photo_box[0] + 6, photo_box[1] + 6, photo_box[2] - 6, photo_box[3] - 6), radius=37, outline=(*pal["wing_glow"], 175), width=2)
-                    photo_loaded = True
-                    break
+                    loaded_img = Image.open(io.BytesIO(media_loaded[0])).convert("RGBA")
                 except Exception:
-                    pass
+                    loaded_img = None
+        if loaded_img is None:
+            local_rel = player.photo_url.lstrip("/")
+            for cand in (settings.STORAGE_DIR.parent / local_rel, settings.uploads_dir / Path(player.photo_url).name):
+                if cand.exists() and cand.is_file():
+                    try:
+                        loaded_img = Image.open(cand).convert("RGBA")
+                        break
+                    except Exception:
+                        pass
+        if loaded_img is not None:
+            try:
+                p_img = ImageOps.fit(loaded_img, (pw_box, ph_box), method=Image.Resampling.LANCZOS)
+                p_mask = Image.new("L", (pw_box, ph_box), 0)
+                ImageDraw.Draw(p_mask).rounded_rectangle((0, 0, pw_box, ph_box), radius=42, fill=255)
+                canvas.paste(p_img, (photo_box[0], photo_box[1]), p_mask)
+                gd.rounded_rectangle(photo_box, radius=42, outline=(*pal["metal_hi"], 250), width=5)
+                gd.rounded_rectangle((photo_box[0] + 6, photo_box[1] + 6, photo_box[2] - 6, photo_box[3] - 6), radius=37, outline=(*pal["wing_glow"], 175), width=2)
+                photo_loaded = True
+            except Exception:
+                pass
 
     if not photo_loaded:
         # Open celestial monogram crest directly over the starry constellation sky (no opaque box!)
@@ -580,7 +594,28 @@ def _draw_celestial_card(player: Player, tier: str, out_png: Path) -> None:
     _draw_hex_medallion(canvas, cx, 944, 58, pal, player.jersey_number)
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out_png, format="PNG")
+    png_meta = PngInfo()
+    png_meta.add_text(
+        "bd_united_card",
+        json.dumps(
+            {
+                "full_name": player.full_name,
+                "position": player.position,
+                "category": player.category,
+                "overall_rating": int(player.overall_rating),
+                "base_price": float(player.base_price),
+                "jersey_number": int(player.jersey_number),
+                "nationality": player.nationality,
+                "pace": int(player.pace),
+                "shooting": int(player.shooting),
+                "passing": int(player.passing),
+                "dribbling": int(player.dribbling),
+                "defending": int(player.defending),
+                "physical": int(player.physical),
+            }
+        ),
+    )
+    canvas.save(out_png, format="PNG", pnginfo=png_meta)
 
 
 def _generate_card_pdf(png_path: Path, pdf_path: Path, player: Player, tier: str) -> None:
@@ -592,9 +627,14 @@ def _generate_card_pdf(png_path: Path, pdf_path: Path, player: Player, tier: str
 
     margin = 24
     img_w = pw - 2 * margin
-    img_h = img_w * (1050 / 750)
+    with Image.open(png_path) as im:
+        iw, ih = im.size
+    aspect = (ih / max(1, iw))
+    img_h = min(ph - 60, img_w * aspect)
+    img_w_fit = img_h / max(0.2, aspect)
+    x_pos = (pw - img_w_fit) / 2
     y_pos = (ph - img_h) / 2
-    c.drawImage(ImageReader(str(png_path)), margin, y_pos, width=img_w, height=img_h, mask="auto")
+    c.drawImage(ImageReader(str(png_path)), x_pos, y_pos, width=img_w_fit, height=img_h, mask="auto")
     c.setFillColorRGB(0.88, 0.92, 0.98)
     c.setFont("Helvetica-Bold", 9)
     c.drawCentredString(pw / 2, 14, f"BD United Arena Official Player Card • {player.player_code} • {tier}")
@@ -613,14 +653,31 @@ def generate_player_card(db: Session, player: Player) -> PlayerCard:
     png_path = settings.cards_dir / f"{file_stem}.png"
     pdf_path = settings.cards_dir / f"{file_stem}.pdf"
 
-    _draw_celestial_card(player, tier, png_path)
+    custom_saved = False
+    if getattr(player, "custom_card_url", None):
+        loaded = load_media_bytes(db, player.custom_card_url)
+        if loaded:
+            try:
+                custom_img = Image.open(io.BytesIO(loaded[0])).convert("RGBA")
+                png_path.parent.mkdir(parents=True, exist_ok=True)
+                custom_img.save(png_path, format="PNG")
+                custom_saved = True
+            except Exception:
+                custom_saved = False
+
+    if not custom_saved:
+        _draw_celestial_card(player, tier, png_path, db=db)
+
     _generate_card_pdf(png_path, pdf_path, player, tier)
+
+    png_url = save_media_bytes(db, f"cards/{png_path.name}", png_path.read_bytes(), "image/png")
+    pdf_url = save_media_bytes(db, f"cards/{pdf_path.name}", pdf_path.read_bytes(), "application/pdf")
 
     card = PlayerCard(
         player_id=player.id,
         template_tier=tier,
-        png_url=f"/storage/cards/{png_path.name}",
-        pdf_url=f"/storage/cards/{pdf_path.name}",
+        png_url=png_url,
+        pdf_url=pdf_url,
         card_version=next_version,
         share_token=secrets.token_urlsafe(16),
         is_latest=True,
