@@ -278,6 +278,9 @@ const CATEGORY_INFO: Record<string, { label: string; short: string; defaultPrice
 
               <!-- Form Fields Column -->
               <form (ngSubmit)="savePlayer()" class="lg:col-span-8 space-y-4 text-sm">
+                @if (errMsg()) {
+                  <div class="px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200">{{ errMsg() }}</div>
+                }
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label class="block text-xs text-slate-400 mb-1">Full Name</label>
@@ -359,8 +362,8 @@ const CATEGORY_INFO: Record<string, { label: string; short: string; defaultPrice
 
                 <div class="flex justify-end gap-3 pt-2">
                   <button type="button" (click)="formOpen.set(false)" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300">Cancel</button>
-                  <button type="submit" class="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold">
-                    {{ form.custom_card_url ? 'Save Player & Imported Card' : 'Save & Generate Card' }}
+                  <button type="submit" [disabled]="saving()" class="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold disabled:opacity-50">
+                    {{ saving() ? 'Saving...' : (form.custom_card_url ? 'Save Player & Imported Card' : 'Save & Generate Card') }}
                   </button>
                 </div>
               </form>
@@ -388,6 +391,8 @@ export class PlayersComponent {
   formOpen = signal(false);
   editingId = signal<string | null>(null);
   extracting = signal(false);
+  saving = signal(false);
+  errMsg = signal('');
   extractedSummary = signal<{ sources: string } | null>(null);
   toast = signal('');
   autoSyncCategoryValue = true;
@@ -481,6 +486,7 @@ export class PlayersComponent {
   openCreate(): void {
     this.editingId.set(null);
     this.extractedSummary.set(null);
+    this.errMsg.set('');
     this.form = {
       full_name: '', nationality: 'International', position: 'ST', category: 'CATEGORY_A',
       overall_rating: 88, base_price: 500000, jersey_number: 9, playing_foot: 'Right',
@@ -493,6 +499,7 @@ export class PlayersComponent {
   editPlayer(p: any): void {
     this.editingId.set(p.id);
     this.extractedSummary.set(null);
+    this.errMsg.set('');
     this.form = { ...p };
     this.formOpen.set(true);
   }
@@ -588,15 +595,49 @@ export class PlayersComponent {
   }
 
   savePlayer(): void {
+    this.errMsg.set('');
+    const tId = this.ctx.activeTournamentId();
+    if (!this.editingId() && !tId) {
+      this.errMsg.set('Please create or select a Tournament first before adding players.');
+      return;
+    }
     const id = this.editingId();
-    const payload = { ...this.form, tournament_id: this.ctx.activeTournamentId() };
+    const payload: any = {
+      full_name: String(this.form.full_name || '').trim(),
+      nationality: String(this.form.nationality || 'International').trim(),
+      position: this.form.position || 'ST',
+      category: this.form.category || 'CATEGORY_A',
+      overall_rating: Number(this.form.overall_rating || 85),
+      base_price: Number(this.form.base_price || 500000),
+      jersey_number: Number(this.form.jersey_number || 10),
+      playing_foot: this.form.playing_foot || 'Right',
+      photo_url: this.form.photo_url || null,
+      custom_card_url: this.form.custom_card_url || null,
+      description: this.form.description || null,
+      pace: Number(this.form.pace || 75),
+      shooting: Number(this.form.shooting || 75),
+      passing: Number(this.form.passing || 75),
+      dribbling: Number(this.form.dribbling || 75),
+      defending: Number(this.form.defending || 65),
+      physical: Number(this.form.physical || 75),
+    };
+    if (!id) {
+      payload.tournament_id = tId;
+    }
+
+    this.saving.set(true);
     const req = id ? this.api.patch(`/players/${id}`, payload) : this.api.post('/players', payload);
     req.subscribe({
       next: () => {
+        this.saving.set(false);
         this.formOpen.set(false);
-        this.toast.set(id ? 'Player & card updated (visible in Auction)!' : 'Player registered & card added to tournament!');
-        this.api.get<any[]>('/players', { tournament_id: this.ctx.activeTournamentId() || undefined }).subscribe((all) => this.allPlayers.set(all));
+        this.toast.set(id ? 'Player & card updated (visible in Auction)!' : 'Player registered & saved to database!');
+        this.api.get<any[]>('/players', { tournament_id: tId || undefined }).subscribe((all) => this.allPlayers.set(all));
         this.loadPlayers();
+      },
+      error: (err) => {
+        this.saving.set(false);
+        this.errMsg.set(err?.error?.detail || 'Failed to save player to database.');
       },
     });
   }

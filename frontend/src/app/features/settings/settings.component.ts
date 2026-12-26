@@ -48,6 +48,33 @@ import { TournamentContextService } from '../../core/services/tournament-context
             </div>
           </div>
 
+          @if (ds.row_counts) {
+            <div class="grid grid-cols-4 gap-2 text-xs text-center">
+              <div class="p-2 rounded-xl bg-slate-900/60 border border-slate-800">
+                <div class="text-slate-400 text-[10px] uppercase">Tournaments</div>
+                <div class="font-bold text-white">{{ ds.row_counts.tournaments }}</div>
+              </div>
+              <div class="p-2 rounded-xl bg-slate-900/60 border border-slate-800">
+                <div class="text-slate-400 text-[10px] uppercase">Teams</div>
+                <div class="font-bold text-white">{{ ds.row_counts.teams }}</div>
+              </div>
+              <div class="p-2 rounded-xl bg-slate-900/60 border border-slate-800">
+                <div class="text-slate-400 text-[10px] uppercase">Players</div>
+                <div class="font-bold text-white">{{ ds.row_counts.players }}</div>
+              </div>
+              <div class="p-2 rounded-xl bg-slate-900/60 border border-slate-800">
+                <div class="text-slate-400 text-[10px] uppercase">Users</div>
+                <div class="font-bold text-white">{{ ds.row_counts.users }}</div>
+              </div>
+            </div>
+          }
+
+          @if (ds.is_persistent_postgres && !ds.env_var_configured) {
+            <div class="p-3.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs text-amber-200">
+              <b>Cloud Persistence Reminder:</b> Live backend is currently writing to <b>{{ ds.database_host }}</b>, but <code>DATABASE_URL</code> is not yet set in Render's Environment Variables. Add <code>DATABASE_URL</code> in Render Dashboard so Render restarts keep saving to Neon.
+            </div>
+          }
+
           @if (!ds.is_persistent_postgres) {
             <div class="p-4 rounded-xl bg-rose-500/10 border border-rose-500/35 text-xs text-rose-200 space-y-2">
               <div class="font-bold text-rose-300 uppercase">Why Neon Shows 0 Tables & Data Resets on Future Login:</div>
@@ -185,6 +212,7 @@ export class SettingsComponent implements OnInit {
       next: (res) => {
         this.neonBusy.set(false);
         this.neonResult.set({ ok: true, message: res.message });
+        this.refreshDbStatus();
       },
       error: (err) => {
         this.neonBusy.set(false);

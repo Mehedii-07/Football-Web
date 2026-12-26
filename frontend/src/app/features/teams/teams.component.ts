@@ -376,7 +376,7 @@ export class TeamsComponent {
     this.toast.set('');
     this.errMsg.set('');
     const id = this.editingId();
-    const payload = { ...this.form, tournament_id: this.ctx.activeTournamentId() };
+    const payload = { ...this.form, tournament_id: this.ctx.activeTournamentId() || null };
     const req = id ? this.api.patch(`/teams/${id}`, payload) : this.api.post('/teams', payload);
     req.subscribe({
       next: () => {

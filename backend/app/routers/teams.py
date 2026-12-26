@@ -19,6 +19,7 @@ from app.models.auth_audit import User
 from app.models.match import Match, Standing
 from app.models.tournament import Group, Team, TeamSquad, Tournament, TournamentTeam
 from app.schemas.tournament import FormationUpdate, TeamCreate, TeamUpdate
+from app.services.media_store import save_media_bytes
 from app.services.websocket_manager import ws_manager
 
 router = APIRouter(prefix="/teams", tags=["Teams & Squads"])
@@ -339,8 +340,7 @@ async def upload_team_logo(
     if len(raw) > settings.MAX_UPLOAD_SIZE_BYTES:
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Logo exceeds 5MB")
     filename = f"team_{tm.short_name}_{secrets.token_hex(4)}{ext}"
-    (settings.uploads_dir / filename).write_bytes(raw)
-    tm.logo_url = f"/storage/uploads/{filename}"
+    tm.logo_url = save_media_bytes(db, f"uploads/{filename}", raw, file.content_type)
     db.commit()
     return _serialize_team(db, tm)
 

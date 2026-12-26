@@ -16,6 +16,9 @@ POSTGRES_ENV_KEYS = (
 )
 
 
+_STRIP_PG_PARAMS = {"channel_binding", "pgbouncer", "schema", "connection_limit", "pool_timeout"}
+
+
 def normalize_database_url(raw_url: str) -> str:
     """Normalizes Neon/Render/pgAdmin postgres:// or postgresql:// URLs to SQLAlchemy psycopg3 driver."""
     url = (raw_url or "").strip().strip('"').strip("'")
@@ -25,10 +28,14 @@ def normalize_database_url(raw_url: str) -> str:
         url = "postgresql+psycopg://" + url[len("postgres://"):]
     elif url.startswith("postgresql://") and "+psycopg" not in url:
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
-    if "neon.tech" in url:
+    if url.startswith("postgresql"):
         parsed = urlparse(url)
-        query_pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() != "channel_binding"]
-        if not any(k.lower() == "sslmode" for k, _ in query_pairs):
+        query_pairs = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+            if k.lower() not in _STRIP_PG_PARAMS
+        ]
+        if "neon.tech" in url and not any(k.lower() == "sslmode" for k, _ in query_pairs):
             query_pairs.append(("sslmode", "require"))
         url = urlunparse(parsed._replace(query=urlencode(query_pairs)))
     return url
