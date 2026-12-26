@@ -7,6 +7,7 @@ import {
   BarChart3,
   Bell,
   Calendar,
+  Database,
   Eye,
   FileSpreadsheet,
   Gavel,
@@ -160,6 +161,18 @@ interface NavItem {
           </div>
 
           <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+            @if (auth.isAdmin() && dbStatus()) {
+              <a
+                routerLink="/settings"
+                [title]="dbStatus().is_persistent_postgres ? 'Connected to PostgreSQL: ' + dbStatus().database_host : 'Using temporary SQLite — click to configure Neon'"
+                class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold"
+                [ngClass]="dbStatus().is_persistent_postgres ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300' : 'bg-rose-500/15 border-rose-500/40 text-rose-300'"
+              >
+                <lucide-icon [img]="DatabaseIcon" class="w-3.5 h-3.5"></lucide-icon>
+                <span>{{ dbStatus().is_persistent_postgres ? 'Neon / PG' : 'Temp SQLite' }}</span>
+              </a>
+            }
+
             <!-- Auto-Refresh Live Sync Pill -->
             <button
               (click)="liveSync.toggleAutoRefresh()"
@@ -235,6 +248,17 @@ interface NavItem {
         </header>
 
         <main class="flex-1 p-3 sm:p-4 lg:p-6 pb-22 md:pb-6 max-w-[1600px] w-full mx-auto">
+          @if (auth.isAdmin() && dbStatus() && !dbStatus().is_persistent_postgres) {
+            <div class="mb-4 px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-400/50 text-xs text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <b class="text-amber-300 uppercase tracking-wider">Temporary SQLite Mode Active:</b>
+                Backend is not connected to Neon / PostgreSQL ({{ dbStatus().database_host }}), so data will not appear in Neon and resets on Render restarts.
+              </div>
+              <a routerLink="/settings" class="shrink-0 px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 font-bold text-[11px] uppercase text-center">
+                Connect Neon DB
+              </a>
+            </div>
+          }
           <router-outlet></router-outlet>
         </main>
 
@@ -269,8 +293,10 @@ export class ShellComponent implements OnInit {
 
   mobileMenuOpen = signal(false);
   notifOpen = signal(false);
+  dbStatus = signal<any>(null);
 
   TrophyIcon = Trophy;
+  DatabaseIcon = Database;
   BellIcon = Bell;
   MenuIcon = Menu;
   XIcon = X;
@@ -323,6 +349,9 @@ export class ShellComponent implements OnInit {
   ngOnInit(): void {
     this.ctx.loadTournaments();
     this.auth.refreshMe();
+    this.api.get('/system/status').subscribe({
+      next: (s) => this.dbStatus.set(s),
+    });
   }
 
   onTournamentChange(event: Event): void {

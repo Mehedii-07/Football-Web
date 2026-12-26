@@ -25,9 +25,10 @@ def _build_engine():
 
         return engine
 
-    # PostgreSQL / Neon Serverless production pooling
+    # PostgreSQL / Neon Serverless production pooling (prepare_threshold=None is safe for Neon -pooler PgBouncer)
     return create_engine(
         url,
+        connect_args={"prepare_threshold": None, "connect_timeout": 15},
         pool_pre_ping=True,
         pool_size=10,
         max_overflow=20,

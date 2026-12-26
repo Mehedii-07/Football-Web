@@ -1,9 +1,19 @@
+import os
 from pathlib import Path
 from typing import List
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+POSTGRES_ENV_KEYS = (
+    "DATABASE_URL",
+    "NEON_DATABASE_URL",
+    "POSTGRES_URL",
+    "POSTGRESQL_URL",
+    "POSTGRES_PRISMA_URL",
+    "POSTGRES_URL_NON_POOLING",
+)
 
 
 def normalize_database_url(raw_url: str) -> str:
@@ -15,9 +25,12 @@ def normalize_database_url(raw_url: str) -> str:
         url = "postgresql+psycopg://" + url[len("postgres://"):]
     elif url.startswith("postgresql://") and "+psycopg" not in url:
         url = "postgresql+psycopg://" + url[len("postgresql://"):]
-    if "neon.tech" in url and "sslmode=" not in url:
-        sep = "&" if "?" in url else "?"
-        url = f"{url}{sep}sslmode=require"
+    if "neon.tech" in url:
+        parsed = urlparse(url)
+        query_pairs = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k.lower() != "channel_binding"]
+        if not any(k.lower() == "sslmode" for k, _ in query_pairs):
+            query_pairs.append(("sslmode", "require"))
+        url = urlunparse(parsed._replace(query=urlencode(query_pairs)))
     return url
 
 
@@ -62,7 +75,15 @@ class Settings(BaseSettings):
 
     @property
     def normalized_database_url(self) -> str:
-        return normalize_database_url(self.DATABASE_URL)
+        default_sqlite = f"sqlite:///{(BASE_DIR / 'football_arena.db').as_posix()}"
+        raw = self.DATABASE_URL
+        if not raw or raw == default_sqlite:
+            for key in POSTGRES_ENV_KEYS:
+                env_val = (os.getenv(key) or "").strip()
+                if env_val:
+                    raw = env_val
+                    break
+        return normalize_database_url(raw)
 
     @property
     def cors_origin_list(self) -> List[str]:

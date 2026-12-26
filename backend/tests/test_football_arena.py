@@ -545,9 +545,10 @@ def test_clean_startup_without_default_tournament_or_cards():
     assert Settings.model_fields["AUTO_SEED_DEMO"].default is False
     assert Settings.model_fields["ADMIN_USERNAME"].default == "1234"
     assert Settings.model_fields["ADMIN_PASSWORD"].default == "1234"
-    neon_url = normalize_database_url("postgresql://user:pass@ep-cool-wave.us-east-2.aws.neon.tech/neondb")
+    neon_url = normalize_database_url("postgresql://user:pass@ep-cool-wave.us-east-2.aws.neon.tech/neondb?channel_binding=require")
     assert neon_url.startswith("postgresql+psycopg://")
     assert "sslmode=require" in neon_url
+    assert "channel_binding" not in neon_url
     pasted_psql = normalize_database_url("psql 'postgresql://user:pass@ep-cool-wave.us-east-2.aws.neon.tech/neondb?sslmode=require'")
     assert pasted_psql.startswith("postgresql+psycopg://")
     assert "'" not in pasted_psql
@@ -561,6 +562,9 @@ def test_health_reports_database_and_tables(client):
     assert body["database"] in {"sqlite", "postgresql"}
     assert "is_persistent_postgres" in body
     assert body["table_count"] >= 21
+    sys_res = client.get("/api/v1/system/status")
+    assert sys_res.status_code == 200
+    assert sys_res.json()["table_count"] == body["table_count"]
 
 
 def test_custom_player_card_import_extract_auction_display_and_media_persistence(client: TestClient):
